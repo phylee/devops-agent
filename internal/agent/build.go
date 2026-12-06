@@ -1,0 +1,170 @@
+package agent
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"strings"
+	"time"
+)
+
+// TriggerBuild delegates execution to the saved CI platform; scripts stay there.
+func (e *Engine) TriggerBuild(project, ref string, inputs map[string]string) (string, error) {
+	p, err := e.Platform(project)
+	if err != nil {
+		return "", err
+	}
+	if inputs == nil {
+		inputs = map[string]string{}
+	}
+	ref = strings.TrimSpace(ref)
+	if ref == "" {
+		ref = p.CI.Ref
+	}
+	if len(inputs) > 50 {
+		return "", errors.New("构建参数最多 50 项")
+	}
+	for k, v := range inputs {
+		if !labelValue.MatchString(k) || len(v) > 8192 {
+			return "", errors.New("构建参数名称或长度无效")
+		}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	if p.ciProvider() == "jenkins" {
+		c, err := p.jenkins(ctx)
+		if err != nil {
+			return "", err
+		}
+		if !validJobPath(p.CI.Job) {
+			return "", errors.New("请配置完整 Jenkins 作业路径")
+		}
+		params := url.Values{}
+		for k, v := range inputs {
+			params.Set(k, v)
+		}
+		if p.CI.BranchParam != "" && ref != "" {
+			params.Set(p.CI.BranchParam, ref)
+		}
+		if len(params) > 0 {
+			return c.postBuild(ctx, p.CI.Job, params)
+		}
+		res, err := c.post(ctx, c.jobURL(p.CI.Job)+"/build")
+		if err != nil {
+			return "", err
+		}
+		defer res.Body.Close()
+		return c.resolve(res.Header.Get("Location")), nil
+	}
+	if !repoName.MatchString(p.Repository) || !workflowName.MatchString(p.CI.Workflow) || ref == "" {
+		return "", errors.New("请配置 GitHub 仓库、工作流文件名和分支或 Tag")
+	}
+	err = p.github(ctx, "POST", "/actions/workflows/"+url.PathEscape(p.CI.Workflow)+"/dispatches", map[string]any{"ref": ref, "inputs": inputs}, nil)
+	if err != nil {
+		return "", err
+	}
+	return "https://github.com/" + p.Repository + "/actions/workflows/" + url.PathEscape(p.CI.Workflow), nil
+}
+
+func (e *Engine) BuildRuns(project string) ([]Run, error) {
+	p, err := e.Platform(project)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	if p.ciProvider() == "jenkins" {
+		c, err := p.jenkins(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if !validJobPath(p.CI.Job) {
+			return nil, errors.New("请配置 Jenkins 作业路径")
+		}
+		var data struct{ Builds []jenkinsBuild }
+		err = c.getJSON(ctx, c.jobURL(p.CI.Job)+"/api/json?tree=builds[number,url,result,building,displayName,timestamp,duration]{0,20}", &data)
+		runs := []Run{}
+		for _, b := range data.Builds {
+			runs = append(runs, jenkinsRun(b, p.CI.Job, "", c.buildURL(c.jobURL(p.CI.Job), b.Number), c.base))
+		}
+		return runs, err
+	}
+	if !repoName.MatchString(p.Repository) {
+		return nil, errors.New("请配置 GitHub 仓库")
+	}
+	path := "/actions/runs?per_page=20"
+	if p.CI.Workflow != "" {
+		path = "/actions/workflows/" + url.PathEscape(p.CI.Workflow) + "/runs?per_page=20"
+	}
+	var data struct {
+		Runs []Run `json:"workflow_runs"`
+	}
+	err = p.github(ctx, "GET", path, nil, &data)
+	return data.Runs, err
+}
+
+type BuildLog struct{ Name, Text, Problem string }
+
+func (e *Engine) BuildLogs(project, input string) ([]BuildLog, error) {
+	p, err := e.Platform(project)
+	if err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	if p.ciProvider() == "jenkins" {
+		c, r, err := p.jenkinsRef(ctx, input)
+		if err != nil {
+			return nil, err
+		}
+		res, err := c.do(ctx, "GET", r.BuildURL+"consoleText", nil)
+		if err != nil {
+			return nil, err
+		}
+		defer res.Body.Close()
+		if res.StatusCode != http.StatusOK {
+			return nil, fmt.Errorf("日志 HTTP %d", res.StatusCode)
+		}
+		b, err := io.ReadAll(io.LimitReader(res.Body, (1<<20)+1))
+		if err != nil {
+			return nil, err
+		}
+		return []BuildLog{{Name: "Console", Text: boundedLog(b)}}, nil
+	}
+	id, err := parseRun(p.Repository, input)
+	if err != nil {
+		return nil, err
+	}
+	var data struct {
+		Jobs []struct {
+			ID   int64
+			Name string
+		}
+		Total int `json:"total_count"`
+	}
+	if err = p.github(ctx, "GET", fmt.Sprintf("/actions/runs/%d/jobs?per_page=20", id), nil, &data); err != nil {
+		return nil, err
+	}
+	out := []BuildLog{}
+	for _, j := range data.Jobs {
+		s, err := p.jobLog(ctx, j.ID)
+		v := BuildLog{Name: j.Name, Text: s}
+		if err != nil {
+			v.Problem = redact(err.Error())
+		}
+		out = append(out, v)
+	}
+	if data.Total > 20 {
+		out = append(out, BuildLog{Name: "提示", Text: "仅展示前 20 个作业，请到 CI 平台查看其余日志。"})
+	}
+	return out, nil
+}
+func boundedLog(b []byte) string {
+	if len(b) > 1<<20 {
+		return redact(string(b[:1<<20])) + "\n…日志超过 1 MiB，剩余内容请到 CI 平台查看。"
+	}
+	return redact(string(b))
+}

@@ -1,0 +1,188 @@
+package agent
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	_ "github.com/mattn/go-sqlite3"
+	"os"
+	"path/filepath"
+	"sync"
+	"syscall"
+	"time"
+)
+
+type Engine struct {
+	lock       *os.File
+	db         *sql.DB
+	Dir        string
+	mu         sync.Mutex
+	fileLocks  sync.Map
+	fileOwners sync.Map
+	workers    map[string]context.CancelFunc
+	sessions   map[string]*connection
+	notify     func(string)
+	wg         sync.WaitGroup
+	closing    bool
+}
+
+func Open(dir string, notify func(string)) (*Engine, error) {
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return nil, err
+	}
+	dir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return nil, err
+	}
+	lock, err := os.OpenFile(filepath.Join(dir, "agent.lock"), os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return nil, err
+	}
+	if err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		lock.Close()
+		return nil, fmt.Errorf("工作空间已被另一个客户端占用: %w", err)
+	}
+	ready := false
+	defer func() {
+		if !ready {
+			lock.Close()
+		}
+	}()
+	db, err := sql.Open("sqlite3", filepath.Join(dir, "agent.sqlite")+"?_busy_timeout=5000&_journal_mode=WAL")
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	_, err = db.Exec(`CREATE TABLE IF NOT EXISTS objects(kind TEXT, id TEXT, data TEXT NOT NULL, PRIMARY KEY(kind,id));
+ CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY AUTOINCREMENT, task TEXT NOT NULL, at TEXT NOT NULL, message TEXT NOT NULL);
+ CREATE INDEX IF NOT EXISTS task_events ON events(task,seq);`)
+	if err != nil {
+		db.Close()
+		return nil, err
+	}
+	if _, err = db.Exec(`UPDATE objects SET data=json_set(data,'$.Status','待恢复') WHERE kind='task' AND json_extract(data,'$.Status')='运行中'`); err != nil {
+		db.Close()
+		return nil, err
+	}
+	e := &Engine{lock: lock, db: db, Dir: dir, workers: map[string]context.CancelFunc{}, sessions: map[string]*connection{}, notify: notify}
+	if err = e.migrateModels(); err != nil {
+		db.Close()
+		return nil, err
+	}
+	ready = true
+	return e, nil
+}
+func (e *Engine) Close() {
+	e.mu.Lock()
+	e.closing = true
+	for _, cancel := range e.workers {
+		cancel()
+	}
+	for _, c := range e.sessions {
+		c.close()
+	}
+	e.mu.Unlock()
+	e.wg.Wait()
+	e.db.Close()
+	e.lock.Close()
+}
+func id() string {
+	b := make([]byte, 16)
+	if _, err := rand.Read(b); err != nil {
+		panic(err)
+	}
+	return hex.EncodeToString(b)
+}
+func digest(b []byte) string { return fmt.Sprintf("%x", sha256.Sum256(b)) }
+func now() string            { return time.Now().UTC().Format(time.RFC3339Nano) }
+func put(db interface {
+	Exec(string, ...any) (sql.Result, error)
+}, kind, key string, v any) error {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	_, err = db.Exec("INSERT INTO objects VALUES(?,?,?) ON CONFLICT(kind,id) DO UPDATE SET data=excluded.data", kind, key, string(b))
+	return err
+}
+func get[T any](e *Engine, kind, key string) (v T, err error) {
+	var b string
+	err = e.db.QueryRow("SELECT data FROM objects WHERE kind=? AND id=?", kind, key).Scan(&b)
+	if err == nil {
+		err = json.Unmarshal([]byte(b), &v)
+	}
+	return
+}
+func list[T any](e *Engine, kind string) ([]T, error) {
+	rows, err := e.db.Query("SELECT data FROM objects WHERE kind=? ORDER BY rowid DESC", kind)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []T{}
+	for rows.Next() {
+		var v T
+		var b string
+		if err = rows.Scan(&b); err != nil {
+			return nil, err
+		}
+		if err = json.Unmarshal([]byte(b), &v); err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}
+func (e *Engine) remove(k, key string) error {
+	_, err := e.db.Exec("DELETE FROM objects WHERE kind=? AND id=?", k, key)
+	return err
+}
+
+type Event struct {
+	Seq         int64
+	At, Message string
+}
+
+func (e *Engine) Events(task string, after int64) ([]Event, error) {
+	rows, err := e.db.Query("SELECT seq,at,message FROM events WHERE task=? AND seq>? ORDER BY seq LIMIT 250", task, after)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []Event{}
+	for rows.Next() {
+		var v Event
+		if err := rows.Scan(&v.Seq, &v.At, &v.Message); err != nil {
+			return nil, err
+		}
+		out = append(out, v)
+	}
+	return out, rows.Err()
+}
+func (e *Engine) changed(k string) {
+	if e.notify != nil {
+		e.notify(k)
+	}
+}
+func (e *Engine) save(t *Task, msg string) error {
+	tx, err := e.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	t.Updated = now()
+	if err = put(tx, "task", t.ID, t); err != nil {
+		return err
+	}
+	if _, err = tx.Exec("INSERT INTO events(task,at,message) VALUES(?,?,?)", t.ID, t.Updated, redact(msg)); err != nil {
+		return err
+	}
+	if err = tx.Commit(); err == nil {
+		e.changed(t.ID)
+	}
+	return err
+}

@@ -1,0 +1,1 @@
+{"name":"devops-agent-desktop","private":true,"scripts":{"build":"mkdir -p dist && bun build src/app.ts --outfile dist/app.js && cp src/index.html src/style.css dist/"}}

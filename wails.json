@@ -1,0 +1,7 @@
+{
+  "name": "DevOps Agent",
+  "outputfilename": "DevOps Agent",
+  "frontend:install": "",
+  "frontend:build": "bun run build",
+  "author": {"name":"DevOps Agent"}
+}
