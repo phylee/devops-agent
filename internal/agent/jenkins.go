@@ -20,7 +20,6 @@ import (
 // 每段在拼接 API 地址时都会转义；多分支 Pipeline 的分支名作为最后一个路径段追加。
 var (
 	jobPathPattern = regexp.MustCompile(`^[^/\x00-\x1f]+(?:/[^/\x00-\x1f]+)*$`)
-	branchSegment  = regexp.MustCompile(`^[\w.-]+$`)
 )
 
 // validJobPath 排除 . 和 .. 段，避免把作业路径拼进 API 地址时跳出预期层级。
@@ -89,19 +88,6 @@ type jenkinsBuild struct {
 	} `json:"changeSets"`
 	Actions []jenkinsAction `json:"actions"`
 }
-type jenkinsQueueItem struct {
-	ID         int64  `json:"id"`
-	URL        string `json:"url"`
-	Cancelled  bool   `json:"cancelled"`
-	Executable *struct {
-		Number int64  `json:"number"`
-		URL    string `json:"url"`
-	} `json:"executable"`
-	Task struct {
-		URL string `json:"url"`
-	} `json:"task"`
-	Actions []jenkinsAction `json:"actions"`
-}
 
 // jenkinsRef 指向一次具体构建。JobURL 与 BuildURL 保留 Jenkins 的转义形式，
 // 这样多分支作业中经 URL 转义的分支名不会在拼接 API 地址时被破坏。
@@ -129,12 +115,6 @@ func (c CIConfig) buildJobPath(env Environment) string {
 		return env.BuildWorkflow + "/" + env.Ref
 	}
 	return env.BuildWorkflow
-}
-func (c CIConfig) deployJobPath(env Environment) string {
-	if c.Multibranch {
-		return env.Workflow + "/" + env.Ref
-	}
-	return env.Workflow
 }
 
 func (p Platform) jenkins(ctx context.Context) (*jenkinsClient, error) {
@@ -621,150 +601,6 @@ func (c *jenkinsClient) postBuild(ctx context.Context, job string, params url.Va
 	}
 	defer res.Body.Close()
 	return c.resolve(res.Header.Get("Location")), nil
-}
-
-func (c *jenkinsClient) findBuildByOperation(ctx context.Context, jobURL, operation string) (int64, error) {
-	var v struct {
-		Builds []struct {
-			Number  int64           `json:"number"`
-			Actions []jenkinsAction `json:"actions"`
-		} `json:"builds"`
-	}
-	q := url.Values{"tree": {"builds[number,actions[parameters[name,value]]]{0,50}"}}.Encode()
-	if err := c.getJSON(ctx, strings.TrimRight(jobURL, "/")+"/api/json?"+q, &v); err != nil {
-		return 0, err
-	}
-	found := int64(0)
-	for _, b := range v.Builds {
-		if actionsParameter(b.Actions, "operation_id") != operation {
-			continue
-		}
-		if found != 0 && found != b.Number {
-			return 0, errors.New("多个远端构建匹配，需人工核对")
-		}
-		found = b.Number
-	}
-	if found == 0 {
-		return 0, errNoMatch
-	}
-	return found, nil
-}
-
-func (c *jenkinsClient) queueItem(ctx context.Context, queueURL string) (jenkinsQueueItem, error) {
-	var v jenkinsQueueItem
-	q := url.Values{"tree": {"id,url,cancelled,executable[number,url],task[url],actions[parameters[name,value]]"}}.Encode()
-	err := c.getJSON(ctx, strings.TrimRight(queueURL, "/")+"/api/json?"+q, &v)
-	return v, err
-}
-
-func (c *jenkinsClient) findQueuedByOperation(ctx context.Context, jobURL, operation string) (jenkinsQueueItem, error) {
-	var v struct {
-		Items []jenkinsQueueItem `json:"items"`
-	}
-	q := url.Values{"tree": {"items[id,url,cancelled,executable[number,url],task[url],actions[parameters[name,value]]]"}}.Encode()
-	if err := c.getJSON(ctx, c.base+"/queue/api/json?"+q, &v); err != nil {
-		return jenkinsQueueItem{}, err
-	}
-	for _, item := range v.Items {
-		if strings.TrimRight(item.Task.URL, "/") != strings.TrimRight(jobURL, "/") {
-			continue
-		}
-		if actionsParameter(item.Actions, "operation_id") == operation {
-			return item, nil
-		}
-	}
-	return jenkinsQueueItem{}, errNoMatch
-}
-
-func (p Platform) dispatchJenkins(ctx context.Context, r Release, env Environment) (string, error) {
-	c, err := p.jenkins(ctx)
-	if err != nil {
-		return "", err
-	}
-	job := p.CI.deployJobPath(env)
-	if !validJobPath(job) {
-		return "", errors.New("Jenkins 发布作业路径无效")
-	}
-	params := url.Values{
-		"operation_id":    {r.ID},
-		"environment":     {r.Environment},
-		"expected_digest": {r.Previous},
-		"target_digest":   {r.Digest},
-		"operation":       {r.Kind},
-	}
-	if !p.CI.Multibranch && p.CI.BranchParam != "" {
-		params.Set(p.CI.BranchParam, env.Ref)
-	}
-	return c.postBuild(ctx, job, params)
-}
-
-func (p Platform) verifyJenkinsRun(ctx context.Context, r Release, env Environment) (Run, error) {
-	c, err := p.jenkins(ctx)
-	if err != nil {
-		return Run{}, err
-	}
-	job := p.CI.deployJobPath(env)
-	if !validJobPath(job) {
-		return Run{}, errors.New("Jenkins 发布作业路径无效")
-	}
-	jobURL := c.jobURL(job)
-	if r.RemoteID != 0 {
-		buildURL := c.buildURL(jobURL, r.RemoteID)
-		b, err := c.buildAt(ctx, buildURL)
-		if err == nil {
-			return jenkinsRun(b, job, env.Ref, buildURL, p.CI.URL), nil
-		}
-		if !errors.Is(err, errJenkinsNotFound) {
-			return Run{}, err
-		}
-	}
-	if q := c.resolve(r.Queue); q != "" {
-		item, err := c.queueItem(ctx, q)
-		if err == nil {
-			if item.Cancelled {
-				return Run{}, errors.New("远端排队已取消，需要人工核对")
-			}
-			if item.Executable != nil && item.Executable.Number > 0 {
-				buildURL := c.buildURL(jobURL, item.Executable.Number)
-				b, err := c.buildAt(ctx, buildURL)
-				if err != nil {
-					return Run{}, err
-				}
-				return jenkinsRun(b, job, env.Ref, buildURL, p.CI.URL), nil
-			}
-			return Run{URL: q, Status: "queued"}, nil
-		}
-		if !errors.Is(err, errJenkinsNotFound) {
-			return Run{}, err
-		}
-	}
-	if n, err := c.findBuildByOperation(ctx, jobURL, r.ID); err == nil {
-		buildURL := c.buildURL(jobURL, n)
-		b, err := c.buildAt(ctx, buildURL)
-		if err != nil {
-			return Run{}, err
-		}
-		return jenkinsRun(b, job, env.Ref, buildURL, p.CI.URL), nil
-	} else if !errors.Is(err, errNoMatch) {
-		return Run{}, err
-	}
-	if item, err := c.findQueuedByOperation(ctx, jobURL, r.ID); err == nil {
-		if item.Cancelled {
-			return Run{}, errors.New("远端排队已取消，需要人工核对")
-		}
-		if item.Executable != nil && item.Executable.Number > 0 {
-			buildURL := c.buildURL(jobURL, item.Executable.Number)
-			b, err := c.buildAt(ctx, buildURL)
-			if err != nil {
-				return Run{}, err
-			}
-			return jenkinsRun(b, job, env.Ref, buildURL, p.CI.URL), nil
-		}
-		return Run{URL: item.URL, Status: "queued"}, nil
-	} else if !errors.Is(err, errNoMatch) {
-		return Run{}, err
-	}
-	return Run{}, errNoMatch
 }
 
 func (p Platform) retryJenkins(ctx context.Context, run Run) error {

@@ -35,7 +35,7 @@ func TestObservabilityWithoutDeploy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(p.Environments) != 1 || hasDeploy(p.Environments[0]) {
+	if len(p.Environments) != 1 || kubeDeploy(p.Environments[0]) {
 		t.Fatalf("observability-only environment marked deployable: %+v", p.Environments)
 	}
 	view, err := e.Observability("p")

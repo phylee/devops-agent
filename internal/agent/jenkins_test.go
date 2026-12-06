@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -66,7 +65,7 @@ func TestJenkinsInspectAndRetry(t *testing.T) {
 	p := Platform{
 		CI: CIConfig{Provider: "jenkins", URL: "https://jenkins.local", Job: "team/build", BranchParam: "BRANCH"},
 		Environments: []Environment{{
-			Name: "staging", Service: "api", Ref: "main", Workflow: "team/deploy", BuildWorkflow: "team/build",
+			Name: "staging", Service: "api", Ref: "main", BuildWorkflow: "team/build", RequestCountQuery: "requests",
 			WindowMinutes: 1, MinRequests: 1, MaxLatency: 1,
 		}},
 	}
@@ -170,187 +169,6 @@ func TestJenkinsMultibranchInspect(t *testing.T) {
 	}
 }
 
-func TestJenkinsReleaseLifecycle(t *testing.T) {
-	e := engine(t)
-	orig := http.DefaultTransport
-	t.Cleanup(func() { http.DefaultTransport = orig })
-	oldDigest := "sha256:" + strings.Repeat("0", 64)
-	image := "sha256:" + strings.Repeat("1", 64)
-	current := oldDigest
-	sha := strings.Repeat("c", 40)
-	dispatchQuery := ""
-	http.DefaultTransport = transportFunc(func(r *http.Request) (*http.Response, error) {
-		switch {
-		case r.URL.Host == "metrics.local":
-			q := r.URL.Query().Get("query")
-			labels := map[string]string{}
-			val := "1"
-			switch q {
-			case "image":
-				labels["digest"] = current
-			case "requests":
-				val = "120"
-			case "errors":
-				val = "0"
-			case "latency":
-				val = "0.1"
-			case "success":
-				val = "1"
-			default:
-				t.Errorf("unknown query %s", q)
-			}
-			return jenkinsJSON(r, 200, map[string]any{"status": "success", "data": map[string]any{"result": []any{map[string]any{"metric": labels, "value": []any{time.Now().Unix(), val}}}}}), nil
-		case strings.HasSuffix(r.URL.Path, "/crumbIssuer/api/json"):
-			return jenkinsJSON(r, 404, nil), nil
-		case strings.HasSuffix(r.URL.Path, "/job/team/job/repo/job/main/12/api/json"):
-			return jenkinsJSON(r, 200, map[string]any{
-				"_class": "org.jenkinsci.plugins.workflow.job.WorkflowRun", "number": int64(12),
-				"result": "SUCCESS", "building": false, "duration": int64(60000), "timestamp": time.Now().Add(-2 * time.Hour).UnixMilli(),
-				"url": "https://jenkins.local/job/team/job/repo/job/main/12/", "displayName": "#12", "fullDisplayName": "repo » main #12",
-				"artifacts": []any{map[string]string{"fileName": "image-" + strings.Replace(image, ":", "-", 1)}},
-				"actions":   []any{map[string]any{"lastBuiltRevision": map[string]any{"SHA1": sha, "branch": []any{map[string]string{"name": "refs/heads/main"}}}}},
-			}), nil
-		case strings.HasSuffix(r.URL.Path, "/job/team/job/repo/job/main/api/json"):
-			return jenkinsJSON(r, 200, map[string]any{"lastBuild": map[string]int64{"number": 12}}), nil
-		case strings.HasSuffix(r.URL.Path, "/job/team/job/deploy/job/main/buildWithParameters") && r.Method == "POST":
-			dispatchQuery = r.URL.RawQuery
-			return &http.Response{StatusCode: 201, Body: io.NopCloser(strings.NewReader("")), Header: http.Header{"Location": []string{"https://jenkins.local/queue/item/99/"}}, Request: r}, nil
-		case strings.HasSuffix(r.URL.Path, "/queue/item/99/api/json"):
-			return jenkinsJSON(r, 200, map[string]any{"id": 99, "url": "https://jenkins.local/queue/item/99/", "executable": map[string]any{"number": 7, "url": "https://jenkins.local/job/team/job/deploy/job/main/7/"}}), nil
-		case strings.HasSuffix(r.URL.Path, "/job/team/job/deploy/job/main/7/api/json"):
-			return jenkinsJSON(r, 200, map[string]any{
-				"_class": "org.jenkinsci.plugins.workflow.job.WorkflowRun", "number": int64(7),
-				"result": "SUCCESS", "building": false, "duration": int64(60000), "timestamp": time.Now().Add(-time.Hour).UnixMilli(),
-				"url": "https://jenkins.local/job/team/job/deploy/job/main/7/", "displayName": "#7",
-			}), nil
-		default:
-			return nil, fmt.Errorf("unexpected endpoint %s %s", r.Method, r.URL.String())
-		}
-	})
-	env := Environment{
-		Name: "staging", Service: "checkout", Workflow: "team/deploy", BuildWorkflow: "team/repo", Ref: "main",
-		CurrentDigestQuery: "image", RequestCountQuery: "requests", ErrorRateQuery: "errors", LatencyQuery: "latency", SuccessQuery: "success",
-		MinRequests: 50, MaxErrorRate: .01, MaxLatency: .5, MinSuccess: .99, WindowMinutes: 5,
-	}
-	p := Platform{CI: CIConfig{Provider: "jenkins", URL: "https://jenkins.local", Job: "team/repo/main", Multibranch: true}, Prometheus: "https://metrics.local", Environments: []Environment{env}}
-	if err := e.SavePlatform("fixture", p); err != nil {
-		t.Fatal(err)
-	}
-	r, err := e.PrepareRelease("fixture", "staging", "发布", "https://jenkins.local/job/team/job/repo/job/main/12/", image)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if r.SourceSHA != sha || r.Previous != oldDigest {
-		t.Fatalf("%+v", r)
-	}
-	if err = e.ApproveRelease(r.ID); err != nil {
-		t.Fatal(err)
-	}
-	values, err := url.ParseQuery(dispatchQuery)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for k, want := range map[string]string{"operation_id": r.ID, "environment": "staging", "expected_digest": oldDigest, "target_digest": image, "operation": "发布"} {
-		if got := values.Get(k); got != want {
-			t.Fatalf("param %s = %q, want %q", k, got, want)
-		}
-	}
-	if values.Has("BRANCH") {
-		t.Fatal("multibranch dispatch sent a branch parameter")
-	}
-	current = image
-	got, err := e.VerifyRelease(r.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.State != "已验证" || got.RemoteID != 7 || !strings.Contains(got.RunURL, "/job/team/job/deploy/job/main/7/") {
-		t.Fatalf("%+v", got)
-	}
-}
-
-// 模拟发布请求已被 Jenkins 受理但响应丢失：核对时按 operation_id 扫描队列并恢复。
-func TestJenkinsReleaseRecovery(t *testing.T) {
-	e := engine(t)
-	orig := http.DefaultTransport
-	t.Cleanup(func() { http.DefaultTransport = orig })
-	oldDigest := "sha256:" + strings.Repeat("0", 64)
-	image := "sha256:" + strings.Repeat("1", 64)
-	current := oldDigest
-	sha := strings.Repeat("e", 40)
-	operation := ""
-	http.DefaultTransport = transportFunc(func(r *http.Request) (*http.Response, error) {
-		switch {
-		case r.URL.Host == "metrics.local":
-			q := r.URL.Query().Get("query")
-			labels := map[string]string{}
-			val := "1"
-			switch q {
-			case "image":
-				labels["digest"] = current
-			case "requests":
-				val = "120"
-			case "errors":
-				val = "0"
-			case "latency":
-				val = "0.1"
-			case "success":
-				val = "1"
-			}
-			return jenkinsJSON(r, 200, map[string]any{"status": "success", "data": map[string]any{"result": []any{map[string]any{"metric": labels, "value": []any{time.Now().Unix(), val}}}}}), nil
-		case strings.HasSuffix(r.URL.Path, "/crumbIssuer/api/json"):
-			return jenkinsJSON(r, 404, nil), nil
-		case strings.HasSuffix(r.URL.Path, "/job/team/job/repo/job/main/12/api/json"):
-			return jenkinsJSON(r, 200, map[string]any{
-				"number": int64(12), "result": "SUCCESS", "building": false, "duration": int64(1000), "timestamp": time.Now().Add(-2 * time.Hour).UnixMilli(),
-				"url": "https://jenkins.local/job/team/job/repo/job/main/12/", "fullDisplayName": "repo » main #12",
-				"artifacts": []any{map[string]string{"fileName": "image-" + strings.Replace(image, ":", "-", 1)}},
-				"actions":   []any{map[string]any{"lastBuiltRevision": map[string]any{"SHA1": sha, "branch": []any{map[string]string{"name": "refs/heads/main"}}}}},
-			}), nil
-		case strings.HasSuffix(r.URL.Path, "/job/team/job/repo/job/main/api/json"):
-			return jenkinsJSON(r, 200, map[string]any{"lastBuild": map[string]int64{"number": 12}}), nil
-		case strings.HasSuffix(r.URL.Path, "/job/team/job/deploy/job/main/buildWithParameters") && r.Method == "POST":
-			operation = r.URL.Query().Get("operation_id")
-			return nil, io.ErrUnexpectedEOF
-		case strings.HasSuffix(r.URL.Path, "/job/team/job/deploy/job/main/api/json"):
-			return jenkinsJSON(r, 200, map[string]any{"builds": []any{}}), nil
-		case strings.HasSuffix(r.URL.Path, "/queue/api/json"):
-			executable := map[string]any{"number": 7, "url": "https://jenkins.local/job/team/job/deploy/job/main/7/"}
-			return jenkinsJSON(r, 200, map[string]any{"items": []any{map[string]any{"id": 99, "url": "https://jenkins.local/queue/item/99/", "executable": executable, "task": map[string]string{"url": "https://jenkins.local/job/team/job/deploy/job/main/"}, "actions": []any{map[string]any{"parameters": []any{map[string]string{"name": "operation_id", "value": operation}}}}}}}), nil
-		case strings.HasSuffix(r.URL.Path, "/job/team/job/deploy/job/main/7/api/json"):
-			return jenkinsJSON(r, 200, map[string]any{
-				"number": int64(7), "result": "SUCCESS", "building": false, "duration": int64(1000), "timestamp": time.Now().Add(-time.Hour).UnixMilli(),
-				"url": "https://jenkins.local/job/team/job/deploy/job/main/7/",
-			}), nil
-		default:
-			return nil, fmt.Errorf("unexpected endpoint %s %s", r.Method, r.URL.String())
-		}
-	})
-	env := Environment{
-		Name: "staging", Service: "checkout", Workflow: "team/deploy", BuildWorkflow: "team/repo", Ref: "main",
-		CurrentDigestQuery: "image", RequestCountQuery: "requests", ErrorRateQuery: "errors", LatencyQuery: "latency", SuccessQuery: "success",
-		MinRequests: 50, MaxErrorRate: .01, MaxLatency: .5, MinSuccess: .99, WindowMinutes: 5,
-	}
-	p := Platform{CI: CIConfig{Provider: "jenkins", URL: "https://jenkins.local", Job: "team/repo/main", Multibranch: true}, Prometheus: "https://metrics.local", Environments: []Environment{env}}
-	if err := e.SavePlatform("fixture", p); err != nil {
-		t.Fatal(err)
-	}
-	r, err := e.PrepareRelease("fixture", "staging", "发布", "https://jenkins.local/job/team/job/repo/job/main/12/", image)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if e.ApproveRelease(r.ID) == nil {
-		t.Fatal("expected lost acknowledgement")
-	}
-	current = image
-	got, err := e.VerifyRelease(r.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.State != "已验证" || got.RemoteID != 7 {
-		t.Fatalf("%+v", got)
-	}
-}
-
 func TestSuggestedJenkinsPlatform(t *testing.T) {
 	dir := t.TempDir()
 	config := `
@@ -367,7 +185,7 @@ platform:
       service: checkout
       ref: main
       buildworkflow: team/service
-      workflow: team/service-deploy
+      requestcountquery: requests
       windowminutes: 10
       minrequests: 50
       maxerrorrate: 0.01
@@ -391,7 +209,7 @@ platform:
 
 func TestJenkinsPlatformValidation(t *testing.T) {
 	e := engine(t)
-	env := Environment{Name: "staging", Service: "api", Ref: "main", Workflow: "team/deploy", BuildWorkflow: "team/repo", WindowMinutes: 1, MinRequests: 1, MaxLatency: 1}
+	env := Environment{Name: "staging", Service: "api", Ref: "main", BuildWorkflow: "team/repo", RequestCountQuery: "requests", WindowMinutes: 1, MinRequests: 1, MaxLatency: 1}
 	valid := Platform{CI: CIConfig{Provider: "jenkins", URL: "https://jenkins.local", Job: "team/repo/main", Multibranch: true}, Environments: []Environment{env}}
 	if err := e.SavePlatform("ok", valid); err != nil {
 		t.Fatal(err)
@@ -416,18 +234,12 @@ func TestJenkinsPlatformValidation(t *testing.T) {
 	if err != nil || partial.CI.Provider != "jenkins" {
 		t.Fatalf("partial jenkins config not detected: %+v %v", partial, err)
 	}
-	slash := env
-	slash.Ref = "feature/foo"
-	noBuild := env
-	noBuild.BuildWorkflow = ""
 	for name, p := range map[string]Platform{
-		"未知平台":     {CI: CIConfig{Provider: "gitlab"}},
-		"缺少地址":     {CI: CIConfig{Provider: "jenkins", Job: "team/repo"}},
-		"非 HTTPS":  {CI: CIConfig{Provider: "jenkins", URL: "http://ci.example.com", Job: "team/repo"}},
-		"越界作业路径":   {CI: CIConfig{Provider: "jenkins", URL: "https://ci.example.com", Job: "../escape"}},
-		"分支含斜杠":    {CI: CIConfig{Provider: "jenkins", URL: "https://ci.example.com", Job: "team/repo/main", Multibranch: true}, Environments: []Environment{slash}},
-		"多分支缺构建作业": {CI: CIConfig{Provider: "jenkins", URL: "https://ci.example.com", Job: "team/repo/main", Multibranch: true}, Environments: []Environment{noBuild}},
-		"分支参数冲突":   {CI: CIConfig{Provider: "jenkins", URL: "https://ci.example.com", Job: "team/repo", BranchParam: "operation_id"}, Environments: []Environment{env}},
+		"未知平台":    {CI: CIConfig{Provider: "gitlab"}},
+		"缺少地址":    {CI: CIConfig{Provider: "jenkins", Job: "team/repo"}},
+		"非 HTTPS": {CI: CIConfig{Provider: "jenkins", URL: "http://ci.example.com", Job: "team/repo"}},
+		"越界作业路径":  {CI: CIConfig{Provider: "jenkins", URL: "https://ci.example.com", Job: "../escape"}},
+		"分支参数冲突":  {CI: CIConfig{Provider: "jenkins", URL: "https://ci.example.com", Job: "team/repo", BranchParam: "operation_id"}, Environments: []Environment{env}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if err := e.SavePlatform(name, p); err == nil {

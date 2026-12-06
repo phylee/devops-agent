@@ -23,13 +23,13 @@ import (
 
 // Project-owned YAML suggests bindings. Only the user's saved copy can authorize a call.
 // Environment 绑定一个 K8s 工作负载。Namespace/WorkloadKind/Workload/Container
-// 任一非空即启用 Kubernetes 直连发布；全部为空时保留旧的 CI 工作流派发模式。
+// 任一非空即启用 Kubernetes 直连发布。
 type Environment struct {
 	ImageContainer                                                                    string
 	Images                                                                            []string // Reusable deployment image candidates, maintained independently of CI scripts.
 	ObservationTimeoutMinutes, RolloutTimeoutMinutes                                  int      `json:",omitempty"`
 	BuildWorkflow, PromoteFrom                                                        string
-	Name, Service, Workflow, Ref                                                      string
+	Name, Service, Ref                                                                string
 	Namespace, WorkloadKind, Workload, Container                                      string
 	Kubeconfig, KubeContext                                                           string
 	Manifests                                                                         []string
@@ -193,7 +193,7 @@ func (e *Engine) SavePlatform(project string, p Platform) error {
 		if v.MinRequests < 0 || v.MaxErrorRate < 0 || v.MaxErrorRate > 1 || v.MinSuccess < 0 || v.MinSuccess > 1 || v.MaxLatency < 0 {
 			return errors.New("请检查健康阈值")
 		}
-		deploy := hasDeploy(v)
+		deploy := kubeDeploy(v)
 		if kubeDeploy(v) {
 			explicit := v.WorkloadKind != "" || v.Workload != "" || v.Container != ""
 			if explicit {
@@ -235,31 +235,6 @@ func (e *Engine) SavePlatform(project string, p Platform) error {
 				}
 				if p.CI.Provider == "jenkins" && !validJobPath(v.BuildWorkflow) {
 					return errors.New("请登记有效的 Jenkins 构建作业路径")
-				}
-			}
-		} else if deploy {
-			// 旧绑定仍按 CI 工作流派发发布；新配置应使用 K8s 字段。
-			if v.Ref == "" {
-				return errors.New("旧发布绑定需要登记分支")
-			}
-			if p.CI.Provider == "github" {
-				if !workflowName.MatchString(v.Workflow) || (v.BuildWorkflow != "" && !workflowName.MatchString(v.BuildWorkflow)) {
-					return errors.New("请检查构建与发布工作流文件名")
-				}
-			} else {
-				if !validJobPath(v.Workflow) {
-					return errors.New("请登记 Jenkins 发布作业路径")
-				}
-				if v.BuildWorkflow != "" && !validJobPath(v.BuildWorkflow) {
-					return errors.New("请登记有效的 Jenkins 构建作业路径")
-				}
-				if p.CI.Multibranch {
-					if !branchSegment.MatchString(v.Ref) {
-						return errors.New("多分支 Jenkins 的分支名不能包含斜杠")
-					}
-					if v.BuildWorkflow == "" {
-						return errors.New("多分支 Jenkins 请为每个环境登记构建作业的基础路径")
-					}
 				}
 			}
 		}

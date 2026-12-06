@@ -297,8 +297,7 @@ async function buildPage(){
  if((jenkins&&ci.URL&&ci.Job)||(!jenkins&&p.Repository))await loadBuildRuns();else el('buildRuns').innerHTML='<p>先配置 CI 连接。</p>';
 }
 function releaseCard(r:any){
- const k8s=r.Backend==='k8s';
- const lines=(k8s?[
+ const lines=[
   '工作负载 '+(r.Namespace||'')+'/'+(r.Workload||'')+' · '+(r.Container||''),
   '方式 '+(r.Mode||''),
   (r.Cluster||r.KubeContext)?'集群 '+(r.Cluster||'')+(r.KubeContext?' · '+r.KubeContext:''):'',
@@ -309,19 +308,13 @@ function releaseCard(r:any){
   r.Started?'开始 '+fmtTime(r.Started):'',
   r.Finished?'完成 '+fmtTime(r.Finished):'',
   r.Problem||''
- ]:[
-  '目标 '+r.Digest,
-  '当前 '+r.Previous,
-  '来源 '+r.SourceSHA,
-  r.RunURL||r.Queue?'运行 '+(r.RunURL||r.Queue):'',
-  r.Problem||''
- ]).filter(Boolean);
- return '<div class="card"><div class="row"><h3>'+esc(r.Environment)+' · '+esc(r.Kind)+'</h3><span class="pill">'+esc(r.State)+'</span></div>'+pre(lines.join('\n'))+button(r.State==='待授权'?'查看审批':(k8s?'核对集群状态':'核对远端状态'),async()=>{if(r.State==='待授权'){releaseApproval(r);return}const result=await api().VerifyRelease(r.ID);await render();modal('核对结果',pre(JSON.stringify(result,null,2)))} )+'</div>'
+ ].filter(Boolean);
+ return '<div class="card"><div class="row"><h3>'+esc(r.Environment)+' · '+esc(r.Kind)+'</h3><span class="pill">'+esc(r.State)+'</span></div>'+pre(lines.join('\n'))+button(r.State==='待授权'?'查看审批':'核对集群状态',async()=>{if(r.State==='待授权'){releaseApproval(r);return}const result=await api().VerifyRelease(r.ID);await render();modal('核对结果',pre(JSON.stringify(result,null,2)))} )+'</div>'
 }
 async function deployPage(){
  const p=await api().Platform(project.Path);const releases=await api().Releases(project.Path);
  const depEnvs=(p.Environments||[]).filter((e:any)=>e.Namespace||e.Workload||e.Container||(e.Manifests||[]).length);
- const releaseEnvs=(p.Environments||[]).filter((e:any)=>e.Namespace||e.Workload||e.Container||(e.Manifests||[]).length||e.Ref||e.Workflow);
+ const releaseEnvs=(p.Environments||[]).filter((e:any)=>e.Namespace||e.Workload||e.Container||(e.Manifests||[]).length);
  el('view').innerHTML=header('部署',button('新增部署环境',()=>deployEnvForm(null),'primary'))+
  '<p class="subtitle">通过 kube-apiserver 发布或回退 Kubernetes 工作负载</p>'+
  (depEnvs.length?'<div class="environmentGrid">'+depEnvs.map(deployEnvCard).join('')+'</div>':empty('尚未登记部署环境','点击右上角“新增部署环境”，填写环境名与 Kubernetes 连接。'))+
@@ -483,7 +476,7 @@ async function releasePreview(env:string){
 }
 
 function releaseApproval(r:any){
- const lines=r.Backend==='k8s'?[
+ const lines=[
   '环境     '+r.Environment,
   '工作负载 '+r.Namespace+'/'+r.Workload+' · '+r.Container,
   '方式     '+r.Mode,
@@ -493,7 +486,7 @@ function releaseApproval(r:any){
   r.ManifestCommit?'清单提交 '+r.ManifestCommit:'',
   r.SourceSHA?'来源提交 '+r.SourceSHA:'',
   '有效至   '+fmtTime(r.Expires)
- ].filter(Boolean):[r.Environment,r.Workflow+' @ '+r.Ref,'当前 '+r.Previous,'目标 '+r.Digest,'来源 '+r.SourceSHA,'有效至 '+fmtTime(r.Expires)];
+ ].filter(Boolean);
  modal('审批 · '+r.Kind,pre(lines.join('\n'))+button('确认执行'+r.Kind,async()=>{await api().ApproveRelease(r.ID);await done()},'primary'))
 }
 async function start(){await resolveRepos();await render();window.runtime?.EventsOn('task:changed',()=>{if(page!=='tasks'||dialog().open)return;clearTimeout(refreshTimer);refreshTimer=setTimeout(()=>refreshMsgs().catch(report),120)})}

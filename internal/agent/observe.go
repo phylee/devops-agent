@@ -123,14 +123,6 @@ type Incident struct {
 	RelatedReleases                   []string
 }
 
-// hasDeploy 判断环境是否配置了发布目标；观测检查不参与这个判断。
-func hasDeploy(env Environment) bool {
-	if kubeDeploy(env) {
-		return true
-	}
-	return env.Ref != "" || env.Workflow != "" || env.BuildWorkflow != ""
-}
-
 func effectiveConnections(p Platform) []Connection {
 	out := append([]Connection(nil), p.Connections...)
 	has := func(kind, raw string) bool {
@@ -466,7 +458,7 @@ func (e *Engine) Observability(project string) (ObservabilityView, error) {
 		view.Environments = append(view.Environments, ObservedEnvironment{
 			Name: env.Name, Service: env.Service, WindowMinutes: env.WindowMinutes, Labels: env.Labels,
 			Checks: effectiveChecks(p, env), Recovery: env.Recovery,
-			AllowAgent: env.AllowAgent, AllowAdhoc: env.AllowAdhoc, Deploy: hasDeploy(env),
+			AllowAgent: env.AllowAgent, AllowAdhoc: env.AllowAdhoc, Deploy: kubeDeploy(env),
 		})
 	}
 	return view, nil

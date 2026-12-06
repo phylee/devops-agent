@@ -49,20 +49,15 @@ Go + Wails 桌面客户端。打开本地项目目录后，可以与 Agent 连�
 
 - 配置仓库、工作流文件名和默认分支，在构建页触发执行。工作流需要在 GitHub 配置 `workflow_dispatch`；可传字符串形式的 JSON 参数，脚本完全由 CI 平台管理。构建页展示最近 20 次运行，支持刷新结果和查看作业日志。
 - 构建工作流在登记分支上完成测试。构建页可查询运行、失败步骤、日志摘要和制品；最新提交上疑似基础设施故障的失败运行可重试。
-- 部署不再通过 `workflow_dispatch` 触发；原先的发布工作流可由管理员保留用于推送镜像或生成清单，但客户端不调用它。
+- 部署不通过 `workflow_dispatch` 触发，客户端只把 GitHub Actions 用于构建触发、结果与日志查询。
 
 ### Jenkins
 
 - **连接。** 选择 Jenkins 后，CI 连接表单不再显示 GitHub 仓库与 Token，保存时也会清空这两个字段。`CI.URL` 是 Jenkins 根地址，可包含上下文路径（如 `https://ci.example.com/jenkins`）。`CI.Job` 是构建页只填编号时使用的**完整**默认构建作业路径；多分支作业请填到分支，例如 `team/service/main`。`CI.User` 可留空，`CI.Key` 是保存 API Token 的钥匙串服务名；填写用户名时使用 Basic 认证，否则以 Bearer 发送。
-- **作业形态。** 勾选“多分支 Pipeline”后，环境里的 `BuildWorkflow` 填基础路径，实际路径为 `基础路径/Ref`，分支名不能包含斜杠。普通 Pipeline/Freestyle 作业填完整路径；可设置 `CI.BranchParam`（如 `BRANCH`）把 `Ref` 作为构建参数。
+- **作业形态。** 勾选“多分支 Pipeline”后，环境里的 `BuildWorkflow` 填基础路径，实际路径为 `基础路径/Ref`。普通 Pipeline/Freestyle 作业填完整路径；可设置 `CI.BranchParam`（如 `BRANCH`）把 `Ref` 作为构建参数。
 - **触发构建。** 构建页触发已配置的完整作业路径；无参数使用 `/build`，有参数使用 `/buildWithParameters`。普通作业可用分支参数传递分支；多分支作业在路径中固定分支。支持最近构建、结果、Console 日志及手动刷新，单份日志超过 1 MiB 时提示到 CI 平台查看剩余内容。
 - **构建检查。** 构建页可粘贴构建链接（形如 `/job/.../<number>/`，支持 URL 转义的分支名）或填写编号。失败详情从 Console 日志提取首个错误行，并通过可选的 Stage View 接口列出失败阶段。最新提交上疑似基础设施故障的 Pipeline 构建可以重试；Freestyle 作业需要安装 Rebuild 插件。
 - **来源校验。** 构建需在 `changeSets` 或 `lastBuiltRevision` 中记录提交 SHA。当前提交按 Jenkins 作业的最新构建判定，不需要 GitHub 仓库或 Token；作业未记录提交时构建页会显示说明。Jenkins 凭据只从 macOS 钥匙串读取，不写入项目配置或数据库。
-- **旧式发布作业。** 未配置 `Namespace`/`Workload` 等 K8s 字段的环境仍可由 Jenkins 发布作业执行：通过 `buildWithParameters` 接收 `operation_id`、`environment`、`expected_digest`、`target_digest`、`operation`；多分支由作业路径携带分支，普通作业由 `BranchParam` 传分支。客户端保存队列地址，断线后按 `operation_id` 扫描最近构建与排队项找回结果。旧式发布还要求构建归档 `image-sha256-<64 位十六进制摘要>`（或同名 `.txt`）文件作为制品记录。
-
-### 旧绑定兼容
-
-未配置 `Namespace`/`Workload` 等 K8s 字段的旧环境仍按 CI 工作流派发发布，并沿用 `operation_id`、`environment`、`expected_digest`、`target_digest`、`operation` 参数和 `run-name`/Jenkins 队列找回机制。新项目应使用 K8s 字段；旧绑定在界面会显示为“核对远端状态”。
 
 ## 本地修改和调试
 
