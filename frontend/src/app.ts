@@ -1,6 +1,9 @@
+import {scopedClient, StaleViewError} from "./view_scope";
 declare global { interface Window { go:any;runtime:any } }
 export {};
-const api=()=>window.go.main.App;
+let viewEpoch=0,dialogEpoch=0;
+const viewIdentity=()=>[viewEpoch,project?.Path||'',page,activeChat,newChat,showChats].join('|');
+const api=()=>scopedClient(window.go.main.App,()=>viewIdentity()+'|'+dialogEpoch+'|'+dialog().open);
 const isJenkinsCI=(ci:any)=>String(ci?.Provider||'').toLowerCase()==='jenkins'||(!ci?.Provider&&!!(ci?.URL||ci?.Job));
 const el=<T extends HTMLElement=HTMLElement>(id:string)=>document.getElementById(id) as T;
 const esc=(v:unknown)=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]!));
@@ -17,9 +20,11 @@ let sending=false;
 const chatDrafts=new Map<string,string>();
 let project:any=null,page='tasks',skills:any[]=[],servers:any[]=[],tasks:any[]=[],bindings:any[]=[],grants:any[]=[];
 let activeChat='',newChat=false,showChats=false,refreshTimer:any;
+let taskOffset=0,taskHasMore=false,archivedChats=false,currentTask:any=null,refreshSequence=0;
+const incidentDrafts=new Map<string,string>();
 let repos:Repo[]=[],active='',expanded=new Set<string>();
 let actions=new Map<string,()=>unknown>(),serial=0;
-function button(label:string,fn:()=>unknown,cls='',id=''){const k=String(++serial);actions.set(k,fn);return `<button class="${cls}" data-act="${k}"${id?' id="'+id+'"':''}>${esc(label)}</button>`}
+function button(label:string,fn:()=>unknown,cls='',id=''){const k=String(++serial);const stamp=viewIdentity();actions.set(k,()=>{if(viewIdentity()!==stamp)return;return fn()});return `<button class="${cls}" data-act="${k}"${id?' id="'+id+'"':''}>${esc(label)}</button>`}
 async function toggleFullscreen(){
  const rt=(window as any).runtime;
  try{
@@ -27,8 +32,8 @@ async function toggleFullscreen(){
   if(document.fullscreenElement)await document.exitFullscreen();else await document.documentElement.requestFullscreen();
  }catch(e){report('当前窗口不支持全屏')}
 }
-function report(e:unknown){const msg=String(e);el('notice').hidden=false;el('notice').textContent=msg;if(dialog().open){el('dialogError')?.remove();const box=document.createElement('p');box.id='dialogError';box.className='danger';box.textContent=msg;el('dialogBody').prepend(box)}}
-function modal(title:string,html:string){const d=dialog();d.classList.remove('wide');el('dialogBody').innerHTML='<h2>'+esc(title)+'</h2>'+html;if(!d.open)d.showModal()}
+function report(e:unknown){if(e instanceof StaleViewError)return;const msg=String(e);el('notice').hidden=false;el('notice').textContent=msg;if(dialog().open){el('dialogError')?.remove();const box=document.createElement('p');box.id='dialogError';box.className='danger';box.textContent=msg;el('dialogBody').prepend(box)}}
+function modal(title:string,html:string){dialogEpoch++;const d=dialog();d.classList.remove('wide');el('dialogBody').innerHTML='<h2>'+esc(title)+'</h2>'+html;if(!d.open)d.showModal()}
 function header(title:string,tools='',subtitle=''){return `<div class="top"><div class="heading"><h1>${title}</h1>${subtitle?'<p class="subtitle">'+esc(subtitle)+'</p>':''}</div><div class="actions">${tools}</div></div>`}
 function empty(title:string,text:string,btn=''){return `<div class="empty"><h2>${title}</h2><p>${text}</p>${btn}</div>`}
 let imeComposing=false,lastCompositionAt=0;
@@ -44,8 +49,8 @@ function storedRepos():string[]{const raw=localStorage.getItem('projects');if(ra
 function saveRepos(){localStorage.setItem('projects',JSON.stringify(repos.map(r=>r.path)));if(active)localStorage.setItem('activeProject',active);else localStorage.removeItem('activeProject')}
 function storedExpanded():string[]{const raw=localStorage.getItem('expandedProjects');if(!raw)return [];try{const v=JSON.parse(raw);return Array.isArray(v)?v.filter(x=>typeof x==='string'):[]}catch{return []}}
 function saveExpanded(){localStorage.setItem('expandedProjects',JSON.stringify([...expanded]))}
-function toggleProject(i:number){const r=repos[i];if(!r)return;if(expanded.has(r.path))expanded.delete(r.path);else expanded.add(r.path);saveExpanded();render()}
-async function resolveRepos(){repos=storedRepos().map(path=>({path}));await Promise.all(repos.map(async r=>{try{r.project=await api().Project(r.path)}catch(e){r.error=String(e)}}));const saved=localStorage.getItem('activeProject')||'';active=(repos.find(r=>r.path===saved&&r.project)||repos.find(r=>r.project))?.path||'';project=repos.find(r=>r.path===active)?.project||null;const savedExpanded=localStorage.getItem('expandedProjects');expanded=new Set(storedExpanded().filter(p=>repos.some(r=>r.path===p)));if(savedExpanded===null&&active)expanded.add(active);saveRepos();saveExpanded()}
+function toggleProject(i:number){const r=repos[i];if(!r)return;if(expanded.has(r.path))expanded.delete(r.path);else expanded.add(r.path);saveExpanded();render().catch(report)}
+async function resolveRepos(){repos=storedRepos().map(path=>({path}));await Promise.all(repos.map(async r=>{try{r.project=await api().Project(r.path)}catch(e){if(e instanceof StaleViewError)return;r.error=String(e)}}));const saved=localStorage.getItem('activeProject')||'';active=(repos.find(r=>r.path===saved&&r.project)||repos.find(r=>r.project))?.path||'';project=repos.find(r=>r.path===active)?.project||null;const savedExpanded=localStorage.getItem('expandedProjects');expanded=new Set(storedExpanded().filter(p=>repos.some(r=>r.path===p)));if(savedExpanded===null&&active)expanded.add(active);saveRepos();saveExpanded()}
 function renderRepos(){
  el('projectList').innerHTML=repos.map((r,i)=>{
   const on=r.path===active,open=expanded.has(r.path);
@@ -55,8 +60,9 @@ function renderRepos(){
 }
 async function pick(){const p=await api().PickDirectory('添加项目');if(!p)return;const proj=await api().Project(p);const existing=repos.find(r=>r.path===proj.Path);if(existing){existing.project=proj;existing.error=undefined}else repos.push({path:proj.Path,project:proj});active=proj.Path;project=proj;activeChat='';newChat=false;showChats=false;expanded.add(proj.Path);saveRepos();saveExpanded();await render()}
 async function openProject(i:number){
+ viewEpoch++;el('view').innerHTML='<p>正在读取…</p>';taskOffset=0;archivedChats=false;
  const r=repos[i];if(!r)return;
- if(!r.project){try{r.project=await api().Project(r.path);r.error=undefined}catch(e){r.error=String(e)}}
+ if(!r.project){try{r.project=await api().Project(r.path);r.error=undefined}catch(e){if(e instanceof StaleViewError)return;r.error=String(e)}}
  if(!r.project){report(r.error||'无法打开仓库');await render();return}
  // 点击已展开的活动项目名 = 折叠；其他情况选中并展开。
  if(active===r.path&&expanded.has(r.path)){expanded.delete(r.path);saveExpanded();await render();return}
@@ -64,15 +70,16 @@ async function openProject(i:number){
  project=r.project;expanded.add(r.path);saveRepos();saveExpanded();await render()
 }
 async function openPage(i:number,p:string){
+ viewEpoch++;el('view').innerHTML='<p>正在读取…</p>';taskOffset=0;archivedChats=false;
  const r=repos[i];if(!r)return;
- if(!r.project){try{r.project=await api().Project(r.path);r.error=undefined}catch(e){r.error=String(e)}}
+ if(!r.project){try{r.project=await api().Project(r.path);r.error=undefined}catch(e){if(e instanceof StaleViewError)return;r.error=String(e)}}
  if(!r.project){report(r.error||'无法打开仓库');return}
  if(active!==r.path){active=r.path;project=r.project;activeChat='';newChat=false;showChats=false}
  expanded.add(r.path);page=p;saveRepos();saveExpanded();await render()
 }
 async function removeProject(i:number){const r=repos[i];if(!r)return;repos.splice(i,1);expanded.delete(r.path);if(active===r.path){active='';project=null;activeChat='';newChat=false;showChats=false;const next=repos.find(x=>x.project);if(next&&next.project){active=next.path;project=next.project;expanded.add(next.path)}}saveRepos();saveExpanded();await render()}
-async function done(){dialog().close();await render()}
-async function render(){if(!dialog().open)actions.clear();const view=el('view');
+async function done(){dialogEpoch++;dialog().close();await render()}
+async function render(){viewEpoch++;if(!dialog().open)actions.clear();const view=el('view');view.innerHTML='<p>正在读取…</p>';
  renderRepos();document.querySelectorAll('[data-page]').forEach(n=>{const node=n as HTMLElement;const owner=node.dataset.proj;const ownerActive=owner===undefined||repos[Number(owner)]?.path===active;node.classList.toggle('active',node.dataset.page===page&&ownerActive)});
  const needsProject:Record<string,string>={tasks:'任务工作台',build:'构建',deploy:'部署',ops:'运维'};
  if(!project&&needsProject[page]){const hint=page==='tasks'?'选择项目后，可与 Agent 连续对话并直接修改本地文件。':'选择项目后可使用构建、部署和运维功能。';view.innerHTML=header(needsProject[page])+empty('尚未选择项目目录',hint,button('添加项目',pick,'primary'));return}
@@ -125,7 +132,7 @@ function editModel(m:any){
 }
 async function copyText(text:string){try{await navigator.clipboard.writeText(text);return}catch{}const ta=document.createElement('textarea');ta.value=text;ta.style.position='fixed';ta.style.opacity='0';document.body.appendChild(ta);ta.select();document.execCommand('copy');ta.remove()}
 function firstLine(text:string,n=80){const line=String(text||'').split('\n')[0].trim();return line.length>n?line.slice(0,n)+'…':line}
-function firstUser(t:any){const m=(t?.Messages||[]).find((x:any)=>x.Role==='user');return m?.Text||t?.Goal||''}
+function firstUser(t:any){if(t?.Title)return t.Title;const m=(t?.Messages||[]).find((x:any)=>x.Role==='user');return m?.Text||t?.Goal||''}
 function when(iso:string){if(!iso)return '';const t=new Date(iso).getTime();if(!Number.isFinite(t))return '';const d=Date.now()-t;if(d<60000)return '刚刚';if(d<3600000)return Math.floor(d/60000)+' 分钟前';if(d<86400000)return Math.floor(d/3600000)+' 小时前';const date=new Date(t);return (date.getMonth()+1)+'月'+date.getDate()+'日'}
 function clock(iso:string){return iso?new Date(iso).toLocaleTimeString([], {hour:'2-digit',minute:'2-digit'}):''}
 function statusLabel(s:string){if(s==='就绪')return '已完成';if(s==='运行中')return '正在处理';if(s==='待恢复')return '待继续';return s}
@@ -168,70 +175,79 @@ function stepsHtml(steps:any[],open:boolean,force=false,live=false):string{
  const label='执行过程 · '+steps.length+' 步'+(tools?'（'+tools+' 个工具调用）':'');
  return '<details class="steps"'+(force||(open&&steps.length<=5)?' open':'')+'><summary>'+label+'</summary><div class="stepList">'+steps.map((s:any,i:number)=>stepHtml(s,live&&i===steps.length-1)).join('')+'</div></details>';
 }
-function messageHtml(m:any,latest=false){
+function messageHtml(m:any,latest=false,task:any=null,index=0){
  const agent=m.Role!=='user';
  const files=m.Files?.length?'<div class="changed"><span class="changedLabel">改动 '+m.Files.length+' 个文件</span>'+m.Files.map((f:string)=>'<span class="fileChip" title="'+esc(f)+'">▤ '+esc(f)+'</span>').join('')+'</div>':'';
- if(agent)return '<div class="msgRow agent"><span class="avatar" aria-hidden="true">⌁</span><div class="agentBody"><div class="msgHead"><b>Agent</b><small>'+esc(clock(m.At))+'</small></div>'+stepsHtml(m.Steps,latest)+'<div class="md">'+md(m.Text)+'</div>'+files+'</div></div>';
+ if(agent)return '<div class="msgRow agent"><span class="avatar" aria-hidden="true">⌁</span><div class="agentBody"><div class="msgHead"><b>Agent</b><small>'+esc(clock(m.At))+'</small></div>'+(m.StepsCount?button('查看执行过程 · '+m.StepsCount+' 步',()=>showMessageSteps(task.Project,task.ID,index)):stepsHtml(m.Steps,latest))+'<div class="md">'+md(m.Text)+'</div>'+files+'</div></div>';
  return '<div class="msgRow user"><div class="msg user"><p>'+esc(m.Text)+'</p>'+files+'<div class="msgFoot"><small>'+esc(clock(m.At))+'</small></div></div></div>';
 }
 function chatEmpty(){return '<div class="chatEmpty"><div class="emptyIcon">⌁</div><h2>开始新的对话</h2><p>多个会话可同时读取和修改项目文件。新建会话不会中断已有任务。</p><div class="suggestions">'+button('解释仓库结构',()=>suggest('解释这个仓库的结构和入口文件'),'chip')+button('找 TODO 并修一个',()=>suggest('找出代码里的 TODO，选一个简单的修掉'),'chip')+button('补一个单元测试',()=>suggest('给核心函数补一个单元测试'),'chip')+'</div></div>'}
 function liveStepsHtml(steps:any[],running:boolean){const label=running?'正在执行':'执行已停止';return '<div class="msgRow agent"><span class="avatar" aria-hidden="true">⌁</span><div class="agentBody liveSteps"><div class="msgHead"><b>Agent</b><small>'+label+'</small></div>'+stepsHtml(steps,true,true,true)+(running?'<div class="liveHint"><span class="dots"><i></i><i></i><i></i></span>正在处理…</div>':'')+'</div></div>'}
-function threadMessages(t:any){const msgs=t.Messages||[];const parts=msgs.map((m:any,i:number)=>messageHtml(m,i===msgs.length-1));const live=t.LiveSteps||[];if(live.length)parts.push(liveStepsHtml(live,t.Status==='运行中'));if(t.Status==='运行中'&&!live.length)parts.push('<div class="msgRow agent"><span class="avatar" aria-hidden="true">⌁</span><div class="typingLine"><span class="dots"><i></i><i></i><i></i></span><small>正在处理…</small></div></div>');return parts.join('')||chatEmpty()}
-function threadStatus(t:any){const running=t.Status==='运行中';const msgs=t.Messages||[];const pending=msgs.length>0&&msgs[msgs.length-1].Role==='user';const resume=!running&&(pending||['失败','已取消','待恢复'].includes(t.Status));const action=running?button('取消',async()=>{await api().Cancel(t.ID);await render()}):resume?button('继续',async()=>{await api().Resume(t.ID);await render()}):'';return '<div class="runState"><span class="dot '+statusClass(t.Status)+'"></span><span class="runLabel">'+esc(statusLabel(t.Status))+'</span>'+(t.Skill?'<span class="pill">Skill · '+esc(t.Skill)+'</span>':'')+'</div>'+(action?'<div class="actions">'+action+'</div>':'')+(t.Problem?'<p class="danger">'+esc(t.Problem)+'</p>':'')}
+function threadMessages(t:any){const msgs=t.Messages||[];const parts=msgs.map((m:any,i:number)=>messageHtml(m,i===msgs.length-1,t,i));const live=t.LiveSteps||[];if(live.length)parts.push(liveStepsHtml(live,t.Status==='运行中'));if(t.Status==='运行中'&&!live.length)parts.push('<div class="msgRow agent"><span class="avatar" aria-hidden="true">⌁</span><div class="typingLine"><span class="dots"><i></i><i></i><i></i></span><small>正在处理…</small></div></div>');return parts.join('')||chatEmpty()}
+function threadStatus(t:any){const running=t.Status==='运行中';const msgs=t.Messages||[];const pending=msgs.length>0&&msgs[msgs.length-1].Role==='user';const resume=!t.ArchivedAt&&!running&&(pending||['失败','已取消','待恢复'].includes(t.Status));const action=running?button('取消',async()=>{await api().Cancel(t.ID);await render()}):resume?button('继续',async()=>{await api().Resume(t.ID);await render()}):'';return '<div class="runState"><span class="dot '+statusClass(t.Status)+'"></span><span class="runLabel">'+esc(statusLabel(t.Status))+'</span>'+(t.Skill?'<span class="pill">Skill · '+esc(t.Skill)+'</span>':'')+'</div>'+(action?'<div class="actions">'+action+'</div>':'')+(t.Problem?'<p class="danger">'+esc(t.Problem)+'</p>':'')}
 function composer(running=false,fresh=false){const placeholder=running?'等待本轮完成…':fresh?'描述要改什么，例如：给订单查询增加分页':'继续描述要改什么，例如：把分页默认值改成 20';return '<div class="composer"><div class="composerBox"><textarea id="goal" rows="2" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="'+placeholder+'"></textarea><div class="composerBar"><small>'+(running?'Agent 正在处理…':'Enter 发送 · Shift+Enter 换行 · 直接修改本地文件')+'</small>'+button('发送',sendTask,'primary send','sendBtn')+'</div></div></div>'}
 function plainPreview(text:string){return String(text||'').replace(/```[\s\S]*?```/g,'…').replace(/[#*_>`]/g,'').replace(/\s+/g,' ').trim()}
-function chatItem(t:any){const msgs=t.Messages||[];const first=firstUser(t)||'未命名会话';const last=msgs[msgs.length-1];const preview=t.Status==='运行中'?'Agent 正在处理…':t.Problem||(last&&last.Role==='assistant'?plainPreview(last.Text):'等待回复');return '<button class="chatItem" data-chat="'+t.ID+'"><span class="chatMain"><span class="chatHead"><b>'+esc(firstLine(first,64))+'</b><span class="pill '+statusClass(t.Status)+'">'+esc(statusLabel(t.Status))+'</span></span><span class="chatPreview">'+esc(firstLine(preview,110))+'</span><span class="chatMeta">'+esc(when(t.Updated))+' · '+msgs.length+' 条消息</span></span><span class="chatChevron">›</span></button>'}
+function chatItem(t:any){const first=firstUser(t)||'未命名会话';const preview=t.Status==='运行中'?'Agent 正在处理…':t.Problem||t.Preview||'等待回复';return '<button class="chatItem" data-chat="'+t.ID+'"><span class="chatMain"><span class="chatHead"><b>'+esc(firstLine(first,64))+'</b><span class="pill '+statusClass(t.Status)+'">'+esc(statusLabel(t.Status))+'</span></span><span class="chatPreview">'+esc(firstLine(preview,110))+'</span><span class="chatMeta">'+esc(when(t.Updated))+' · '+t.MessageCount+' 条消息</span></span><span class="chatChevron">›</span></button>'}
+function taskListControls(){return '<div class="actions">'+button(archivedChats?'查看活跃会话':'查看归档',()=>{archivedChats=!archivedChats;taskOffset=0;activeChat='';showChats=true;newChat=false;return render()})+(taskOffset?button('上一页',()=>{taskOffset=Math.max(0,taskOffset-30);return render()}):'')+(taskHasMore?button('下一页',()=>{taskOffset+=30;return render()}):'')+'</div>'+(archivedChats?'<small>归档超过 30 天的会话会在应用启动时清理，待恢复会话除外。</small>':'')}
+function taskActions(t:any){const path=t.Project,id=t.ID;return button(t.ArchivedAt?'恢复会话':'归档',async()=>{await api().ArchiveTask(path,id,!t.ArchivedAt);activeChat='';showChats=true;await render()})+button('删除会话',()=>confirmAction('删除会话','永久删除该会话及执行记录，不会删除项目文件。',async()=>{await api().DeleteTask(path,id);activeChat='';showChats=true}))}
+async function showMessageSteps(path:string,id:string,index:number){const steps=await api().MessageSteps(path,id,index);modal('执行过程',stepsHtml(steps,true,true))}
 function suggest(text:string){const g=el<HTMLTextAreaElement>('goal');if(g){g.value=text;g.focus();g.dispatchEvent(new Event('input'))}}
 function bindComposer(){const g=el<HTMLTextAreaElement>('goal');if(!g)return;const draftKey=project.Path+'|'+(activeChat||'new');g.value=chatDrafts.get(draftKey)||'';let composing=false;const fit=()=>{g.style.height='auto';g.style.height=Math.min(g.scrollHeight,180)+'px'};g.addEventListener('compositionstart',()=>{composing=true});g.addEventListener('compositionend',()=>{composing=false;fit()});g.addEventListener('input',ev=>{chatDrafts.set(draftKey,g.value);if(!(ev as InputEvent).isComposing)imeComposing=false;if(!composing)fit()});fit();if(newChat)requestAnimationFrame(()=>g.focus())}
 function scrollThread(){const box=el('chatThread');if(box)box.scrollTop=box.scrollHeight}
 async function tasksPage(){
- tasks=await api().Tasks(project.Path);
+ const path=project.Path;
+ const result=await api().TaskSummaries(path,archivedChats,taskOffset);
+ tasks=result.Items;taskHasMore=result.HasMore;
  if(!newChat&&!showChats&&!activeChat&&tasks.length)activeChat=tasks[0].ID;
- const current=tasks.find((t:any)=>t.ID===activeChat);
+ const current=activeChat&&!newChat&&!showChats?await api().TaskView(path,activeChat):null;currentTask=current;
  const view=el('view');
  if(!newChat&&!showChats&&current){
-  const count=(current.Messages||[]).length;view.innerHTML='<div class="chatPage">'+header('任务工作台',button('＋ 新对话',()=>{newChat=true;activeChat='';showChats=false;render()},'primary')+button('会话列表',()=>{showChats=true;newChat=false;render()}),count+' 条消息 · '+when(current.Updated)+'更新')+'<div class="thread" id="chatThread">'+threadMessages(current)+'</div><div id="runBar" class="runBar">'+threadStatus(current)+'</div>'+composer(current.Status==='运行中')+'</div>';
+  const count=(current.Messages||[]).length;view.innerHTML='<div class="chatPage">'+header('任务工作台',button('＋ 新对话',()=>{newChat=true;activeChat='';showChats=false;return render()},'primary')+button('会话列表',()=>{showChats=true;newChat=false;return render()})+taskActions(current),count+' 条消息 · '+when(current.Updated)+'更新')+'<div class="thread" id="chatThread">'+threadMessages(current)+'</div><div id="runBar" class="runBar">'+threadStatus(current)+'</div>'+(current.ArchivedAt?'<p>恢复归档后可继续对话。</p>':composer(current.Status==='运行中'))+'</div>';
  }else if(!newChat&&(showChats||tasks.length)){
   showChats=true;
   const body=tasks.length?'<div class="chatList"><div class="listMeta">最近对话 · '+tasks.length+'</div>'+tasks.map(chatItem).join('')+'</div>':empty('还没有对话','从一个目标开始，Agent 会直接读写本地文件并持续记住上下文。');
-  view.innerHTML='<div class="chatPage">'+header('任务工作台',button('＋ 新对话',()=>{newChat=true;activeChat='';showChats=false;render()},'primary'),'支持多会话并行 · '+tasks.filter(t=>t.Status==='运行中').length+' 个正在执行')+'<div class="thread list" id="chatThread">'+body+'</div></div>';
+  view.innerHTML='<div class="chatPage">'+header('任务工作台',button('＋ 新对话',()=>{newChat=true;activeChat='';showChats=false;return render()},'primary'),'本页会话 · '+tasks.filter(t=>t.Status==='运行中').length+' 个正在执行')+taskListControls()+'<div class="thread list" id="chatThread">'+body+'</div></div>';
  }else{
-  view.innerHTML='<div class="chatPage">'+header('任务工作台',tasks.length?button('会话列表',()=>{showChats=true;newChat=false;render()}):'','新对话')+'<div class="thread" id="chatThread">'+chatEmpty()+'</div>'+composer(false,true)+'</div>';
+  view.innerHTML='<div class="chatPage">'+header('任务工作台',button('会话列表',()=>{showChats=true;newChat=false;return render()}),'新对话')+'<div class="thread" id="chatThread">'+chatEmpty()+'</div>'+composer(false,true)+'</div>';
  }
  bindComposer();const send=el<HTMLButtonElement>('sendBtn');if(send)send.disabled=!!current&&current.Status==='运行中'&&!newChat;
  if(!showChats)scrollThread();
 }
 async function sendTask(){
  if(!project){report('请先选择项目');return}
- if(sending||tasks.some(t=>t.ID===activeChat&&t.Status==='运行中'))return;
+ if(sending||currentTask?.Status==='运行中'&&!newChat)return;
  const box=el<HTMLTextAreaElement>('goal');if(!box)return;const goal=box.value.trim();if(!goal){report('先描述要改什么');return}
- const draftKey=project.Path+'|'+(activeChat||'new');sending=true;box.value='';box.style.height='';chatDrafts.delete(draftKey)
+ const path=project.Path,id=activeChat,stamp=viewIdentity(),draftKey=path+'|'+(id||'new'),incident=incidentDrafts.get(path)||'';
+ sending=true;box.value='';box.style.height='';chatDrafts.delete(draftKey);
  try{
-  if(activeChat)await api().Send(activeChat,goal)
-  else{activeChat=await api().Create({Project:project.Path,Goal:goal,Files:[],Skill:'',IncludeChanges:false});newChat=false;showChats=false}
-  await render();el<HTMLTextAreaElement>('goal')?.focus()
- }catch(e){chatDrafts.set(draftKey,goal);box.value=goal;box.dispatchEvent(new Event('input'));throw e}finally{sending=false}
+  // The mutation belongs to the captured project/session even if navigation occurs.
+  const created=id?(await window.go.main.App.Send(id,goal),id):await window.go.main.App.Create({Project:path,Goal:goal,Files:[],Skill:'',IncludeChanges:false,IncidentID:incident});
+  if(!id)incidentDrafts.delete(path);
+  if(viewIdentity()!==stamp)return;
+  activeChat=created;newChat=false;showChats=false;archivedChats=false;await render();el<HTMLTextAreaElement>('goal')?.focus();
+ }catch(e){if(!(e instanceof StaleViewError)){chatDrafts.set(draftKey,goal);if(viewIdentity()===stamp){box.value=goal;box.dispatchEvent(new Event('input'))}}throw e}finally{sending=false}
 }
-async function startTask(goal:string){dialog().close();page='tasks';newChat=true;activeChat='';showChats=false;await render();const g=el<HTMLTextAreaElement>('goal');if(g){g.value=goal;g.focus();g.dispatchEvent(new Event('input'))}}
+async function startTask(goal:string,incidentID=''){const path=project.Path;dialogEpoch++;dialog().close();page='tasks';newChat=true;activeChat='';showChats=false;incidentDrafts.set(path,incidentID);chatDrafts.set(path+'|new',goal);await render();el<HTMLTextAreaElement>('goal')?.focus()}
+function pruneActions(){const live=new Set(Array.from(document.querySelectorAll<HTMLButtonElement>('button[data-act]'),b=>b.dataset.act));for(const key of actions.keys())if(!live.has(key))actions.delete(key)}
 async function refreshMsgs(){
  if(page!=='tasks'||!project||dialog().open)return;
- tasks=await api().Tasks(project.Path);
- if(showChats){const list=document.querySelector('.chatList');if(list)list.innerHTML='<div class="listMeta">'+tasks.length+' 个会话 · '+tasks.filter(t=>t.Status==='运行中').length+' 个正在执行</div>'+tasks.map(chatItem).join('');return}
- if(newChat)return;
- if(!activeChat)return;
- const t=tasks.find((x:any)=>x.ID===activeChat);if(!t)return;
- const box=el('chatThread');if(box){const stick=box.scrollHeight-box.scrollTop-box.clientHeight<100;const top=box.scrollTop;box.innerHTML=threadMessages(t);box.scrollTop=stick?box.scrollHeight:top}
+ const seq=++refreshSequence,path=project.Path;
+ if(showChats){await render();return}
+ if(newChat||!activeChat)return;
+ const t=await api().TaskView(path,activeChat);if(seq!==refreshSequence)return;currentTask=t;
+ const box=el('chatThread');if(box){const stick=box.scrollHeight-box.scrollTop-box.clientHeight<100,top=box.scrollTop;box.innerHTML=threadMessages(t);box.scrollTop=stick?box.scrollHeight:top}
  const bar=el('runBar');if(bar)bar.innerHTML=threadStatus(t);
  const sendBtn=el<HTMLButtonElement>('sendBtn');if(sendBtn)sendBtn.disabled=t.Status==='运行中';
  const goal=el<HTMLTextAreaElement>('goal');if(goal&&!imeComposing)goal.placeholder=t.Status==='运行中'?'等待本轮完成…':'继续描述要改什么，例如：把分页默认值改成 20';
+ pruneActions();
 }
-async function skillPage(){skills=await api().Skills();bindings=project?await api().Bindings(project.Path):[];const names=[...new Set(skills.map(s=>s.Name))];el('view').innerHTML=header('Skills',button('导入目录',async()=>{const p=await api().PickDirectory('选择 Skill 目录');if(p)editSkill(await api().PreviewSkill(p))})+button('＋ 新建',()=>editSkill(null),'primary'))+(names.length?names.map(name=>{const versions=skills.filter(s=>s.Name===name);const b=bindings.find(b=>b.Name===name);const s=versions.find(s=>s.Version===b?.Version)||versions[0];return `<article class="card"><div class="row"><h2>${esc(name)}</h2><span class="pill">${b?.Enabled?'项目已启用':'未启用'}</span></div><p>${esc(s.Description)}</p><div class="actions">${button('编辑',()=>editSkill(s))}${project?button('项目版本',()=>modal('选择项目版本',versions.map(v=>'<p>'+esc(v.Version.slice(0,12))+'　'+button('启用此版本',async()=>{await api().BindSkill(project.Path,name,v.Version,true);await done()})+'</p>').join(''))):''}${b?.Enabled?button('禁用',async()=>{await api().BindSkill(project.Path,name,b.Version,false);await render()}):''}${button('卸载',()=>confirmAction('卸载 '+name,'此操作会移除所有项目对此 Skill 的绑定。',()=>api().UninstallSkill(name)))}</div></article>`}).join(''):empty('尚未安装 Skill','导入含 SKILL.md 的目录，或直接创建项目工作说明。'))}
+async function skillPage(){const projectPath=project?.Path;skills=await api().Skills();bindings=project?await api().Bindings(projectPath):[];const names=[...new Set(skills.map(s=>s.Name))];el('view').innerHTML=header('Skills',button('导入目录',async()=>{const p=await api().PickDirectory('选择 Skill 目录');if(p)editSkill(await api().PreviewSkill(p))})+button('＋ 新建',()=>editSkill(null),'primary'))+(names.length?names.map(name=>{const versions=skills.filter(s=>s.Name===name);const b=bindings.find(b=>b.Name===name);const s=versions.find(s=>s.Version===b?.Version)||versions[0];return `<article class="card"><div class="row"><h2>${esc(name)}</h2><span class="pill">${b?.Enabled?'项目已启用':'未启用'}</span></div><p>${esc(s.Description)}</p><div class="actions">${button('编辑',()=>editSkill(s))}${project?button('项目版本',()=>modal('选择项目版本',versions.map(v=>'<p>'+esc(v.Version.slice(0,12))+'　'+button('启用此版本',async()=>{await api().BindSkill(projectPath,name,v.Version,true);await done()})+'</p>').join(''))):''}${b?.Enabled?button('禁用',async()=>{await api().BindSkill(projectPath,name,b.Version,false);await render()}):''}${button('卸载',()=>confirmAction('卸载 '+name,'此操作会移除所有项目对此 Skill 的绑定。',()=>api().UninstallSkill(name)))}</div></article>`}).join(''):empty('尚未安装 Skill','导入含 SKILL.md 的目录，或直接创建项目工作说明。'))}
 function editSkill(s:any){const text=s?.Document||'---\nname: my-skill\ndescription: 描述适用场景\n---\n\n';modal('编辑 Skill',area('SKILL.md','doc',text,13)+(s?.Assets?'<p>附件　'+esc(Object.keys(s.Assets).join('、')||'无')+'</p>':'')+button('预览版本',()=>{const doc=val('doc');const old=skills.find(v=>v.Name===s?.Name);modal('确认 Skill 版本',(old?'<details><summary>已安装版本</summary>'+pre(old.Document)+'</details>':'')+'<h3>待保存内容</h3>'+pre(doc)+button('保存版本',async()=>{await api().SaveSkill({Document:doc,Assets:s?.Assets||{}});await done()},'primary'))},'primary'))}
 function confirmAction(title:string,text:string,fn:()=>Promise<unknown>){modal(title,'<p>'+esc(text)+'</p>'+button('确认',async()=>{await fn();await done()},'danger'))}
-async function serverPage(){servers=await api().Servers();grants=project?await api().Grants(project.Path):[];el('view').innerHTML=header('MCP Servers',button('＋ 添加服务',()=>editServer(null),'primary'))+(servers.length?servers.map(s=>`<article class="card"><div class="row"><h2>${esc(s.Name)}</h2><span class="pill">${s.Connected?'已连接':'未连接'}</span></div><p class="mono">${esc(s.ID)} · ${esc(s.Transport==='stdio'?[s.Command,...s.Args||[]].join(' '):s.URL)}</p><div class="actions">${button(s.Connected?'重新连接':'测试并连接',async()=>{await api().Connect(s.ID);await render()})}${s.Connected?button('断开',async()=>{await api().Disconnect(s.ID);await render()}):''}${button('编辑',()=>editServer(s))}${button('移除',()=>confirmAction('移除服务',s.Name,()=>api().RemoveServer(s.ID)))}</div>${s.LastSuccess?'<small>最近连接　'+esc(new Date(s.LastSuccess).toLocaleString())+'</small>':''}${(s.Tools||[]).map((t:any)=>{const allowed=grants.some(g=>g.Server===s.ID&&g.Tool===t.Name&&g.Hash===t.Hash&&g.Version===s.Version);return '<details><summary>'+esc(t.Name)+(allowed?' · 已授权':'')+'</summary><p>'+esc(t.Description)+'</p>'+pre(JSON.stringify(t.Schema,null,2))+(project?button(allowed?'撤销项目授权':'授权给当前项目',async()=>{await api().Allow(project.Path,s.ID,t.Name,!allowed);await render()}):'')+'</details>'}).join('')}</article>`).join(''):empty('尚未配置 MCP Server','连接本地程序或远程服务，然后按项目选择允许调用的工具。'))}
+async function serverPage(){const projectPath=project?.Path;servers=await api().Servers();grants=project?await api().Grants(projectPath):[];el('view').innerHTML=header('MCP Servers',button('＋ 添加服务',()=>editServer(null),'primary'))+(servers.length?servers.map(s=>`<article class="card"><div class="row"><h2>${esc(s.Name)}</h2><span class="pill">${s.Connected?'已连接':'未连接'}</span></div><p class="mono">${esc(s.ID)} · ${esc(s.Transport==='stdio'?[s.Command,...s.Args||[]].join(' '):s.URL)}</p><div class="actions">${button(s.Connected?'重新连接':'测试并连接',async()=>{await api().Connect(s.ID);await render()})}${s.Connected?button('断开',async()=>{await api().Disconnect(s.ID);await render()}):''}${button('编辑',()=>editServer(s))}${button('移除',()=>confirmAction('移除服务',s.Name,()=>api().RemoveServer(s.ID)))}</div>${s.LastSuccess?'<small>最近连接　'+esc(new Date(s.LastSuccess).toLocaleString())+'</small>':''}${(s.Tools||[]).map((t:any)=>{const allowed=grants.some(g=>g.Server===s.ID&&g.Tool===t.Name&&g.Hash===t.Hash&&g.Version===s.Version);return '<details><summary>'+esc(t.Name)+(allowed?' · 已授权':'')+'</summary><p>'+esc(t.Description)+'</p>'+pre(JSON.stringify(t.Schema,null,2))+(project?button(allowed?'撤销项目授权':'授权给当前项目',async()=>{await api().Allow(projectPath,s.ID,t.Name,!allowed);await render()}):'')+'</details>'}).join('')}</article>`).join(''):empty('尚未配置 MCP Server','连接本地程序或远程服务，然后按项目选择允许调用的工具。'))}
 function editServer(s:any){modal('MCP Server 配置',field('名称','sname',s?.Name)+'<label for="transport">传输</label><select id="transport"><option value="stdio">本地 stdio</option><option value="http">Streamable HTTP</option></select><div id="local">'+field('可执行文件绝对路径','cmd',s?.Command)+area('参数（每行一个）','argv',(s?.Args||[]).join('\n'),2)+field('工作目录','cwd',s?.Dir)+area('环境变量（JSON 对象）','env',JSON.stringify(s?.Env||{}),2)+area('环境变量到钥匙串服务名的映射','secretEnv',JSON.stringify(s?.SecretEnv||{}),2)+'</div><div id="http">'+field('服务地址','url',s?.URL)+field('Bearer 凭据的钥匙串服务名','mkey',s?.KeyRef)+'</div>'+button('保存配置',async()=>{await api().SaveServer({ID:s?.ID||'',Name:val('sname'),Transport:val('transport'),Command:val('cmd'),Args:val('argv').split('\n').filter(Boolean),Dir:val('cwd'),Env:JSON.parse(val('env')),SecretEnv:JSON.parse(val('secretEnv')),URL:val('url'),KeyRef:val('mkey')});await done()},'primary'));el<HTMLSelectElement>('transport').value=s?.Transport||'stdio';const switchTransport=()=>{el('http').hidden=val('transport')!=='http';el('local').hidden=val('transport')!=='stdio'};el('transport').onchange=switchTransport;switchTransport()}
 
-function deployEnvForm(existing:any){
+function deployEnvForm(existing:any){const projectPath=project?.Path;
  const e=existing||{};
  modal(existing?'编辑部署环境':'新增部署环境',
   '<h3>环境名</h3>'+field('环境名','envName',e.Name||'')+
@@ -242,8 +258,8 @@ function deployEnvForm(existing:any){
   area('可选镜像（每行一个完整镜像引用，含 @sha256:…）','envImages',(e.Images||[]).join('\n'),3)+
   '<div class="actions">'+button('保存',async()=>{await saveDeployEnv(existing);await done()},'primary')+'</div>');
 }
-async function saveDeployEnv(existing:any){
- const p=await api().Platform(project.Path);
+async function saveDeployEnv(existing:any){const projectPath=project?.Path;
+ const p=await api().Platform(projectPath);
  const name=val('envName').trim();
  if(!name)throw '环境名不能为空';
  const edit={Name:name,ImageContainer:val('envImageContainer').trim(),Images:val('envImages').split('\n').map(x=>x.trim()).filter(Boolean),Kubeconfig:val('envKubeconfig').trim(),KubeContext:val('envKubeContext').trim(),Manifests:val('envManifests').split('\n').map((x:string)=>x.trim()).filter(Boolean)};
@@ -252,7 +268,7 @@ async function saveDeployEnv(existing:any){
  const idx=envs.findIndex((x:any)=>x.Name===oldName);
  if(oldName!==undefined&&idx>=0){envs[idx]={...envs[idx],...edit}}
  else{envs.push({...edit,Service:name,WindowMinutes:10})}
- await api().SavePlatform(project.Path,{...p,Environments:envs});
+ await api().SavePlatform(projectPath,{...p,Environments:envs});
 }
 function deployEnvCard(e:any){
  const lines=['连接 '+((e.Kubeconfig||'默认'))+(e.KubeContext?' · '+e.KubeContext:''),
@@ -261,37 +277,37 @@ function deployEnvCard(e:any){
   ''].filter(Boolean);
  return '<div class="card"><div class="row"><h3>'+esc(e.Name)+'</h3><span class="pill">'+esc(e.WorkloadKind||'')+'</span></div>'+pre(lines.join('\n'))+'<div class="actions">'+button('部署',()=>releasePreview(e.Name),'primary')+button('编辑',()=>deployEnvForm(e))+'</div></div>';
 }
-async function platformSettings(initial:any){
- const p=initial&&initial.Repository!==undefined?initial:await api().Platform(project.Path);
+async function platformSettings(initial:any){const projectPath=project?.Path;
+ const p=initial&&initial.Repository!==undefined?initial:await api().Platform(projectPath);
  const ci=p.CI||{};const provider=isJenkinsCI(ci)?'jenkins':'github';
  const repoFields='<h3>代码仓库</h3>'+field('GitHub 仓库（owner/repo）','repo',p.Repository||'')+field('GitHub Token 钥匙串服务名','githubKey',p.GitHubKey||'')+field('工作流文件名（如 build.yml）','ciWorkflow',ci.Workflow||'')+'<small>工作流需在 GitHub 启用 workflow_dispatch，脚本由 CI 平台维护。</small>';
  modal('CI 平台连接',
   '<label for="ciProvider">CI 平台（只用于构建与流水线检查）</label><select id="ciProvider"><option value="github">GitHub Actions</option><option value="jenkins">Jenkins</option></select>'+
   '<div id="repoCI">'+(provider==='jenkins'?'':repoFields)+'</div>'+
   '<div id="jenkinsCI"><h3>Jenkins</h3>'+field('Jenkins 地址（如 https://ci.example.com/jenkins）','jenkinsUrl',ci.URL||'')+field('默认构建作业路径（多分支请含分支，如 team/service/main）','jenkinsJob',ci.Job||'')+field('Jenkins 用户名（可选，配合 API Token 认证）','jenkinsUser',ci.User||'')+field('API Token 的钥匙串服务名','jenkinsKey',ci.Key||'')+check('多分支 Pipeline（环境中的作业路径填基础路径，分支取 Ref）','jenkinsMultibranch',!!ci.Multibranch)+field('普通作业的分支参数名（可选，如 BRANCH）','jenkinsBranchParam',ci.BranchParam||'')+'</div>'+
-  field('默认分支或 Tag','ciRef',ci.Ref||'main')+'<div class="actions">'+button('保存 CI 配置',async()=>{const provider=val('ciProvider');const github=provider==='github';await api().SavePlatform(project.Path,{...p,Repository:github?val('repo'):'',GitHubKey:github?val('githubKey'):'',CI:{Provider:provider,Workflow:github?val('ciWorkflow'):'',Ref:val('ciRef'),URL:val('jenkinsUrl'),Job:val('jenkinsJob'),User:val('jenkinsUser'),Key:val('jenkinsKey'),Multibranch:checked('jenkinsMultibranch'),BranchParam:val('jenkinsBranchParam')}});await done()},'primary')+'</div>');
+  field('默认分支或 Tag','ciRef',ci.Ref||'main')+'<div class="actions">'+button('保存 CI 配置',async()=>{const provider=val('ciProvider');const github=provider==='github';await api().SavePlatform(projectPath,{...p,Repository:github?val('repo'):'',GitHubKey:github?val('githubKey'):'',CI:{Provider:provider,Workflow:github?val('ciWorkflow'):'',Ref:val('ciRef'),URL:val('jenkinsUrl'),Job:val('jenkinsJob'),User:val('jenkinsUser'),Key:val('jenkinsKey'),Multibranch:checked('jenkinsMultibranch'),BranchParam:val('jenkinsBranchParam')}});await done()},'primary')+'</div>');
  const sync=()=>{const jenkins=val('ciProvider')==='jenkins';el('jenkinsCI').hidden=!jenkins;const box=el('repoCI');if(jenkins){box.innerHTML='';box.hidden=true}else{if(!box.innerHTML.trim())box.innerHTML=repoFields;box.hidden=false}};
  el<HTMLSelectElement>('ciProvider').value=provider;el<HTMLSelectElement>('ciProvider').onchange=sync;sync();
 }
-async function inspectBuild(input:string){
- const ci=await api().InspectCI(project.Path,input);
- modal('构建结果', '<div class="row"><h3>'+esc(ci.Run.name||ci.Run.display_title||input)+'</h3><span class="pill">'+esc(ci.Run.conclusion||ci.Run.status)+'</span></div>'+pre([ci.Run.head_sha,...ci.Notes||[],...ci.Failures||[],...(ci.Artifacts||[]).map((a:any)=>'制品：'+a.name)].join('\n'))+'<div class="actions">'+button('查看日志',()=>showBuildLogs(input))+button('刷新结果',()=>inspectBuild(input))+((ci.Failures||[]).some((f:string)=>f.includes('疑似基础设施故障'))?button('重试失败作业',()=>confirmAction('重试 CI 作业',ci.Run.head_sha,()=>api().RetryCI(project.Path,input,ci.Run.head_sha))):'')+button('创建修复任务',()=>startTask('排查流水线 '+ci.Run.html_url+'：'+(ci.Failures||[]).join('、')))+'</div>');
+async function inspectBuild(input:string){const projectPath=project?.Path;
+ const ci=await api().InspectCI(projectPath,input);
+ modal('构建结果', '<div class="row"><h3>'+esc(ci.Run.name||ci.Run.display_title||input)+'</h3><span class="pill">'+esc(ci.Run.conclusion||ci.Run.status)+'</span></div>'+pre([ci.Run.head_sha,...ci.Notes||[],...ci.Failures||[],...(ci.Artifacts||[]).map((a:any)=>'制品：'+a.name)].join('\n'))+'<div class="actions">'+button('查看日志',()=>showBuildLogs(input))+button('刷新结果',()=>inspectBuild(input))+((ci.Failures||[]).some((f:string)=>f.includes('疑似基础设施故障'))?button('重试失败作业',()=>confirmAction('重试 CI 作业',ci.Run.head_sha,()=>api().RetryCI(projectPath,input,ci.Run.head_sha))):'')+button('创建修复任务',()=>startTask('排查流水线 '+ci.Run.html_url+'：'+(ci.Failures||[]).join('、')))+'</div>');
 }
-async function showBuildLogs(input:string){
+async function showBuildLogs(input:string){const projectPath=project?.Path;
  modal('构建日志','<p>正在读取 CI 日志…</p>');
- const logs=await api().BuildLogs(project.Path,input);
+ const logs=await api().BuildLogs(projectPath,input);
  modal('构建日志', '<div class="actions">'+button('刷新日志',()=>showBuildLogs(input))+'</div>'+(logs||[]).map((l:any)=>'<details open><summary>'+esc(l.Name)+'</summary>'+pre(l.Problem||l.Text||'暂无日志，构建可能尚未开始')+'</details>').join(''));dialog().classList.add('wide');
 }
 async function loadBuildRuns(){
  const path=project.Path;
- try{const runs=await api().BuildRuns(path);if(page!=='build'||project.Path!==path)return;
+ try{const runs=await api().BuildRuns(path);if(page!=='build'||project?.Path!==path)return;
  el('buildRuns').innerHTML=(runs||[]).length?(runs||[]).map((r:any)=>'<article class="buildRun"><div><b>'+esc(r.display_title||r.name||('#'+r.id))+'</b><small>'+esc(r.head_branch||'')+' · '+esc(r.updated_at?fmtTime(r.updated_at):'#'+r.id)+'</small></div><span class="pill">'+esc(r.conclusion||r.status)+'</span><div class="actions">'+button('结果',()=>inspectBuild(r.html_url||String(r.id)))+button('日志',()=>showBuildLogs(r.html_url||String(r.id)))+'</div></article>').join(''):'<p>暂无构建记录，触发后点击刷新。</p>';
- }catch(e){if(el('buildRuns'))el('buildRuns').innerHTML='<p class="danger">'+esc(e)+'</p>'}
+ }catch(e){if(e instanceof StaleViewError)return;if(el('buildRuns'))el('buildRuns').innerHTML='<p class="danger">'+esc(e)+'</p>'}
 }
-async function buildPage(){
- const p=await api().Platform(project.Path),ci=p.CI||{},jenkins=isJenkinsCI(ci);
+async function buildPage(){const projectPath=project?.Path;
+ const p=await api().Platform(projectPath),ci=p.CI||{},jenkins=isJenkinsCI(ci);
  el('view').innerHTML=header('构建',button('CI 连接',()=>platformSettings(p)), '连接 CI、触发构建、查看结果与日志。脚本在 CI 平台维护。')+
- '<div class="buildGrid"><article class="card"><div class="row"><h2>触发构建</h2><span class="pill">'+(jenkins?'Jenkins':'GitHub Actions')+'</span></div><p>'+esc(jenkins?ci.Job||'尚未配置作业':p.Repository? p.Repository+' / '+(ci.Workflow||'未配置工作流'):'尚未连接 CI')+'</p>'+field('分支或 Tag','buildRef',ci.Ref||'main')+area('构建参数（JSON，可选）','buildInputs','{}',3)+'<div class="actions">'+button('触发构建',async()=>{const params=JSON.parse(val('buildInputs')||'{}');if(!params||Array.isArray(params)||typeof params!=='object'||Object.values(params).some(v=>typeof v!=='string'))throw '参数必须是字符串键值对象';const url=await api().TriggerBuild(project.Path,val('buildRef'),params);modal('构建请求已受理','<p>CI 平台将排队执行，可刷新构建记录查看进度。</p>'+(url?'<a href="'+esc(url)+'" target="_blank" rel="noreferrer">打开 CI 平台</a>':''));await loadBuildRuns()},'primary')+'</div></article>'+
+ '<div class="buildGrid"><article class="card"><div class="row"><h2>触发构建</h2><span class="pill">'+(jenkins?'Jenkins':'GitHub Actions')+'</span></div><p>'+esc(jenkins?ci.Job||'尚未配置作业':p.Repository? p.Repository+' / '+(ci.Workflow||'未配置工作流'):'尚未连接 CI')+'</p>'+field('分支或 Tag','buildRef',ci.Ref||'main')+area('构建参数（JSON，可选）','buildInputs','{}',3)+'<div class="actions">'+button('触发构建',async()=>{const params=JSON.parse(val('buildInputs')||'{}');if(!params||Array.isArray(params)||typeof params!=='object'||Object.values(params).some(v=>typeof v!=='string'))throw '参数必须是字符串键值对象';const url=await api().TriggerBuild(projectPath,val('buildRef'),params);modal('构建请求已受理','<p>CI 平台将排队执行，可刷新构建记录查看进度。</p>'+(url?'<a href="'+esc(url)+'" target="_blank" rel="noreferrer">打开 CI 平台</a>':''));await loadBuildRuns()},'primary')+'</div></article>'+
  '<article class="card"><h2>查询已有构建</h2><p>输入运行链接或编号，检查状态和执行日志。</p>'+field('运行链接或 ID','run')+'<div class="actions">'+button('查看结果',()=>inspectBuild(val('run')))+button('查看日志',()=>showBuildLogs(val('run')))+'</div></article></div>'+
  '<div class="row"><h2>最近构建</h2>'+button('刷新',loadBuildRuns)+'</div><div id="buildRuns" class="card"><p>正在读取…</p></div>';
  if((jenkins&&ci.URL&&ci.Job)||(!jenkins&&p.Repository))await loadBuildRuns();else el('buildRuns').innerHTML='<p>先配置 CI 连接。</p>';
@@ -307,12 +323,13 @@ function releaseCard(r:any){
   r.SourceSHA?'来源提交 '+r.SourceSHA:'',
   r.Started?'开始 '+fmtTime(r.Started):'',
   r.Finished?'完成 '+fmtTime(r.Finished):'',
-  r.Problem||''
+  r.Problem||'',
+ ...(r.Resources||[]).map((x:any)=>x.Resource+' · '+x.State+(x.Problem?' · '+x.Problem:''))
  ].filter(Boolean);
  return '<div class="card"><div class="row"><h3>'+esc(r.Environment)+' · '+esc(r.Kind)+'</h3><span class="pill">'+esc(r.State)+'</span></div>'+pre(lines.join('\n'))+button(r.State==='待授权'?'查看审批':'核对集群状态',async()=>{if(r.State==='待授权'){releaseApproval(r);return}const result=await api().VerifyRelease(r.ID);await render();modal('核对结果',pre(JSON.stringify(result,null,2)))} )+'</div>'
 }
-async function deployPage(){
- const p=await api().Platform(project.Path);const releases=await api().Releases(project.Path);
+async function deployPage(){const projectPath=project?.Path;
+ const p=await api().Platform(projectPath);const releases=await api().Releases(projectPath);
  const depEnvs=(p.Environments||[]).filter((e:any)=>e.Namespace||e.Workload||e.Container||(e.Manifests||[]).length);
  const releaseEnvs=(p.Environments||[]).filter((e:any)=>e.Namespace||e.Workload||e.Container||(e.Manifests||[]).length);
  el('view').innerHTML=header('部署',button('新增部署环境',()=>deployEnvForm(null),'primary'))+
@@ -321,21 +338,21 @@ async function deployPage(){
  (releaseEnvs.length?'<div class="card"><h2>发布</h2><label for="opEnv">目标环境</label><select id="opEnv">'+releaseEnvs.map((e:any)=>'<option value="'+esc(e.Name)+'">'+esc(e.Name)+(e.Namespace?' · '+esc(e.Namespace)+'/'+esc(e.Workload):'')+((e.KubeContext||e.Kubeconfig)?' @'+esc(e.KubeContext||'current-context'):'')+'</option>').join('')+'</select><div class="actions">'+button('准备发布或回退',()=>releasePreview(val('opEnv')))+'</div></div>':'')+
  (releases.length?'<h2>发布记录</h2>'+releases.map(releaseCard).join(''):'')
 }
-async function opsPage(){
- const history=await api().Incidents(project.Path);
- const o=await api().Observability(project.Path);const envs=(o.Environments||[]).filter((e:any)=>(e.Checks||[]).length>0);
+async function opsPage(){const projectPath=project?.Path;
+ const history=await api().Incidents(projectPath);
+ const o=await api().Observability(projectPath);const envs=(o.Environments||[]).filter((e:any)=>(e.Checks||[]).length>0);
  el('view').innerHTML=header('运维',button('观测配置',()=>observabilitySettings(o)))+
  '<p class="subtitle">Grafana / Elasticsearch / Prometheus / Loki 只读排查</p>'+
- (envs.length?'<div class="card"><h2>环境运行排查</h2><label for="opEnv">目标环境</label><select id="opEnv">'+envs.map((e:any)=>'<option value="'+esc(e.Name)+'">'+esc(e.Name)+' · '+esc(e.Service)+' · '+((e.Checks||[]).length)+' 项检查</option>').join('')+'</select><div class="actions">'+button('开始排查',async()=>{const v=await api().Investigate(project.Path,val('opEnv'));showIncident(v)})+'</div><small>'+envs.map((e:any)=>esc(e.Name)+(e.Deploy?'（含发布目标）':'（仅观测）')).join('　')+'</small></div>':empty('尚未配置观测环境','添加 Grafana / Elasticsearch 连接，并为环境登记检查项。',button('观测配置',()=>observabilitySettings(o),'primary')));
+ (envs.length?'<div class="card"><h2>环境运行排查</h2><label for="opEnv">目标环境</label><select id="opEnv">'+envs.map((e:any)=>'<option value="'+esc(e.Name)+'">'+esc(e.Name)+' · '+esc(e.Service)+' · '+((e.Checks||[]).length)+' 项检查</option>').join('')+'</select><div class="actions">'+button('开始排查',async()=>{const v=await api().Investigate(projectPath,val('opEnv'));showIncident(v)})+'</div><small>'+envs.map((e:any)=>esc(e.Name)+(e.Deploy?'（含发布目标）':'（仅观测）')).join('　')+'</small></div>':empty('尚未配置观测环境','添加 Grafana / Elasticsearch 连接，并为环境登记检查项。',button('观测配置',()=>observabilitySettings(o),'primary')));
  el('view').insertAdjacentHTML('beforeend','<h2>排查历史</h2>'+(history.length?history.map((v:any)=>'<article class="card"><div class="row"><h3>'+esc(v.Environment)+'</h3><span class="pill">'+esc(v.Verdict)+'</span></div><p>'+esc(v.Summary)+'</p><small>'+esc(fmtTime(v.Started))+'</small><div class="actions">'+button('查看证据',()=>showIncident(v))+'</div></article>').join(''):'<p>完成一次排查后，结论和证据会保存在这里。</p>'));
 }
-let obsDraft:any=null;
+let obsDraft:any=null,obsProjectPath="";
 const obsKinds:any={grafana:'Grafana',elasticsearch:'Elasticsearch',prometheus:'Prometheus',loki:'Loki'};
 const obsCheckKinds:any={metric:'指标',log:'日志',change:'变更',version:'版本'};
 
-async function observabilitySettings(initial?:any){
- const o=initial||await api().Observability(project.Path);
- obsDraft=JSON.parse(JSON.stringify({Connections:o.Connections||[],Environments:(o.Environments||[]).map((e:any)=>({...e,Labels:e.Labels||{},Checks:e.Checks||[],Recovery:e.Recovery||[]}))}));
+async function observabilitySettings(initial?:any){const projectPath=project?.Path;
+ const o=initial||await api().Observability(projectPath);
+ obsProjectPath=projectPath;obsDraft=JSON.parse(JSON.stringify({Connections:o.Connections||[],Environments:(o.Environments||[]).map((e:any)=>({...e,Labels:e.Labels||{},Checks:e.Checks||[],Recovery:e.Recovery||[]}))}));
  obsRender();
 }
 function obsRead(id:string){const n=document.getElementById(id) as HTMLInputElement|null;return n?n.value:''}
@@ -427,13 +444,13 @@ function obsSync(){
 }
 async function obsTestConn(i:number){
  obsSync();
- try{await api().TestConnectionConfig(obsDraft.Connections[i]);el('obsTestResult').innerHTML=pre('连接正常')}catch(e){el('obsTestResult').innerHTML='<p class="danger">'+esc(String(e))+'</p>'}
+ try{await api().TestConnectionConfig(obsDraft.Connections[i]);el('obsTestResult').innerHTML=pre('连接正常')}catch(e){if(e instanceof StaleViewError)return;el('obsTestResult').innerHTML='<p class="danger">'+esc(String(e))+'</p>'}
 }
 async function obsSave(){
  obsSync();
  const envs=JSON.parse(JSON.stringify(obsDraft.Environments));
  const conns=JSON.parse(JSON.stringify(obsDraft.Connections));
- await api().SaveObservability(project.Path,{Connections:conns,Environments:envs});
+ await api().SaveObservability(obsProjectPath,{Connections:conns,Environments:envs});
  await done();
 }
 function obsRender(){
@@ -467,12 +484,12 @@ function showIncident(v:any){
   '<h3>证据</h3>'+(evidence||'<p>无</p>')+
   '<h3>变更时间线</h3>'+pre(timeline||'无')+
   '<h3>下一步</h3>'+pre((v.NextChecks||[]).join('\n')||'无')+
-  '<div class="actions">'+button('转为修复任务',async()=>{await startTask(prompt)})+'</div>');
+  '<div class="actions">'+button('转为修复任务',async()=>{await startTask(prompt,v.ID)})+'</div>');
 }
-async function releasePreview(env:string){
- const p=await api().Platform(project.Path),releases=await api().Releases(project.Path),target=(p.Environments||[]).find((e:any)=>e.Name===env);
+async function releasePreview(env:string){const projectPath=project?.Path;
+ const p=await api().Platform(projectPath),releases=await api().Releases(projectPath),target=(p.Environments||[]).find((e:any)=>e.Name===env);
  const images=[...new Set<string>([...(target?.Images||[]),...releases.filter((r:any)=>r.Environment===env).flatMap((r:any)=>[r.Image,r.PreviousImage]).filter(Boolean)])];
- modal('部署 · '+env,'<p>使用此环境保存的 Kubernetes 连接和 YAML，选择本次镜像后预览部署。</p><label for="kind">操作</label><select id="kind"><option>发布</option><option>回退</option></select>'+field('目标镜像（新镜像含 @sha256:…；留空沿用 YAML，回退自动选择）','image','')+'<datalist id="imageOptions">'+images.map(x=>'<option value="'+esc(x)+'">').join('')+'</datalist><details><summary>来源追溯（可选）</summary>'+field('来源 CI 运行','source')+'</details><div class="actions">'+button('预览部署',async()=>releaseApproval(await api().PrepareRelease(project.Path,env,val('kind'),val('source'),val('image'))),'primary')+'</div>');el('image').setAttribute('list','imageOptions');
+ modal('部署 · '+env,'<p>使用此环境保存的 Kubernetes 连接和 YAML，选择本次镜像后预览部署。</p><label for="kind">操作</label><select id="kind"><option>发布</option><option>回退</option></select>'+field('目标镜像（新镜像含 @sha256:…；留空沿用 YAML，回退自动选择）','image','')+'<datalist id="imageOptions">'+images.map(x=>'<option value="'+esc(x)+'">').join('')+'</datalist><details><summary>来源追溯（可选）</summary>'+field('来源 CI 运行','source')+'</details><div class="actions">'+button('预览部署',async()=>releaseApproval(await api().PrepareRelease(projectPath,env,val('kind'),val('source'),val('image'))),'primary')+'</div>');el('image').setAttribute('list','imageOptions');
 }
 
 function releaseApproval(r:any){
@@ -489,5 +506,5 @@ function releaseApproval(r:any){
  ].filter(Boolean);
  modal('审批 · '+r.Kind,pre(lines.join('\n'))+button('确认执行'+r.Kind,async()=>{await api().ApproveRelease(r.ID);await done()},'primary'))
 }
-async function start(){await resolveRepos();await render();window.runtime?.EventsOn('task:changed',()=>{if(page!=='tasks'||dialog().open)return;clearTimeout(refreshTimer);refreshTimer=setTimeout(()=>refreshMsgs().catch(report),120)})}
+async function start(){dialog().addEventListener('cancel',()=>{dialogEpoch++});await resolveRepos();await render();window.runtime?.EventsOn('task:changed',()=>{if(page!=='tasks'||dialog().open)return;clearTimeout(refreshTimer);refreshTimer=setTimeout(()=>refreshMsgs().catch(report),120)})}
 start().catch(report)

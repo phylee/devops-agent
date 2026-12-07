@@ -59,7 +59,8 @@ func Open(dir string, notify func(string)) (*Engine, error) {
 	db.SetMaxOpenConns(1)
 	_, err = db.Exec(`CREATE TABLE IF NOT EXISTS objects(kind TEXT, id TEXT, data TEXT NOT NULL, PRIMARY KEY(kind,id));
  CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY AUTOINCREMENT, task TEXT NOT NULL, at TEXT NOT NULL, message TEXT NOT NULL);
- CREATE INDEX IF NOT EXISTS task_events ON events(task,seq);`)
+ CREATE INDEX IF NOT EXISTS task_events ON events(task,seq);
+ CREATE INDEX IF NOT EXISTS task_project_updated ON objects(json_extract(data,'$.Project'),json_extract(data,'$.Updated') DESC,id DESC) WHERE kind='task';`)
 	if err != nil {
 		db.Close()
 		return nil, err
@@ -70,6 +71,10 @@ func Open(dir string, notify func(string)) (*Engine, error) {
 	}
 	e := &Engine{lock: lock, db: db, Dir: dir, workers: map[string]context.CancelFunc{}, sessions: map[string]*connection{}, notify: notify}
 	if err = e.migrateModels(); err != nil {
+		db.Close()
+		return nil, err
+	}
+	if err = e.pruneArchivedTasks(time.Now()); err != nil {
 		db.Close()
 		return nil, err
 	}

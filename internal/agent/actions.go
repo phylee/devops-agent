@@ -59,8 +59,8 @@ func (e *Engine) applyAction(ctx context.Context, t *Task, root *os.Root, action
 			}
 		}()
 		if mutation && t.ReadVersions[path] != "" {
-			current, err := readLocal(root, path)
-			if err != nil || digest([]byte(current)) != t.ReadVersions[path] {
+			current, err := localVersion(root, path)
+			if err != nil || current != t.ReadVersions[path] {
 				msg := "文件在读取后已变化，请重新读取再修改，避免覆盖其他会话的改动"
 				t.LiveSteps = append(t.LiveSteps, Step{Kind: "conflict", Target: path, Error: msg})
 				e.save(t, msg)
@@ -68,11 +68,14 @@ func (e *Engine) applyAction(ctx context.Context, t *Task, root *os.Root, action
 			}
 		}
 		defer func() {
-			if text, err := readLocal(root, path); err == nil {
+			if !mutation {
+				return
+			}
+			if version, err := localVersion(root, path); err == nil {
 				if t.ReadVersions == nil {
 					t.ReadVersions = map[string]string{}
 				}
-				t.ReadVersions[path] = digest([]byte(text))
+				t.ReadVersions[path] = version
 			} else if os.IsNotExist(err) {
 				delete(t.ReadVersions, path)
 			}
@@ -180,12 +183,16 @@ func (e *Engine) applyAction(ctx context.Context, t *Task, root *os.Root, action
 		}
 	case action.Read != "":
 		rel := filepath.Clean(strings.TrimSpace(action.Read))
-		text, err := readLocal(root, rel)
+		text, version, err := readLocalSnapshot(root, rel)
 		if err != nil {
 			observations += "\n读取 " + rel + " 失败: " + redact(err.Error())
 			t.LiveSteps = append(t.LiveSteps, Step{Kind: "read", Target: rel, Error: cutText(redact(err.Error()), 300)})
 			e.save(t, "读取文件失败 "+rel)
 		} else {
+			if t.ReadVersions == nil {
+				t.ReadVersions = map[string]string{}
+			}
+			t.ReadVersions[rel] = version
 			observations += "\n## 文件 " + rel + "\n" + text
 			t.LiveSteps = append(t.LiveSteps, Step{Kind: "read", Target: rel, Detail: fmt.Sprintf("%d 行", strings.Count(text, "\n")+1), Output: cutText(text, stepOutputLimit)})
 			e.save(t, "读取文件 "+rel)

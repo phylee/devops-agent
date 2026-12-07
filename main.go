@@ -130,3 +130,15 @@ func (a *App) TriggerBuild(p, ref string, inputs map[string]string) (string, err
 }
 func (a *App) BuildRuns(p string) ([]agent.Run, error)           { return a.core.BuildRuns(p) }
 func (a *App) BuildLogs(p, run string) ([]agent.BuildLog, error) { return a.core.BuildLogs(p, run) }
+
+func (a *App) TaskSummaries(p string, archived bool, offset int) (agent.TaskPage, error) {
+	return a.core.TaskSummaries(p, archived, offset)
+}
+func (a *App) TaskView(p, id string) (agent.Task, error) { return a.core.TaskView(p, id) }
+func (a *App) MessageSteps(p, id string, index int) ([]agent.Step, error) {
+	return a.core.MessageSteps(p, id, index)
+}
+func (a *App) ArchiveTask(p, id string, archived bool) error {
+	return a.core.ArchiveTask(p, id, archived)
+}
+func (a *App) DeleteTask(p, id string) error { return a.core.DeleteTask(p, id) }

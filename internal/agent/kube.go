@@ -825,7 +825,11 @@ func buildManifestPlanAt(project string, manifests []string, commit string, env 
 }
 
 func (k *kubeClient) applyManifestPlan(ctx context.Context, env Environment, plan manifestPlan, dryRun bool) error {
-	opts := metav1.PatchOptions{FieldManager: "devops-agent", Force: boolPtr(true)}
+	return k.applyManifestPlanTracked(ctx, env, plan, dryRun, nil)
+}
+
+func (k *kubeClient) applyManifestPlanTracked(ctx context.Context, env Environment, plan manifestPlan, dryRun bool, record func(int, string, error) error) error {
+	opts := metav1.PatchOptions{FieldManager: "devops-agent"}
 	if dryRun {
 		opts.DryRun = []string{metav1.DryRunAll}
 	}
@@ -835,7 +839,7 @@ func (k *kubeClient) applyManifestPlan(ctx context.Context, env Environment, pla
 			createdNamespaces[doc.Object.GetName()] = true
 		}
 	}
-	for _, doc := range plan.Documents {
+	for index, doc := range plan.Documents {
 		obj := doc.Object
 		mapping, err := k.mapper.RESTMapping(obj.GroupVersionKind().GroupKind(), obj.GroupVersionKind().Version)
 		if err != nil {
@@ -868,7 +872,22 @@ func (k *kubeClient) applyManifestPlan(ctx context.Context, env Environment, pla
 		if mapping.Scope.Name() == meta.RESTScopeNameNamespace {
 			ri = k.dynamic.Resource(mapping.Resource).Namespace(obj.GetNamespace())
 		}
-		if _, err := ri.Patch(ctx, obj.GetName(), types.ApplyPatchType, b, opts); err != nil {
+		if record != nil {
+			if err := record(index, "执行中", nil); err != nil {
+				return err
+			}
+		}
+		_, patchErr := ri.Patch(ctx, obj.GetName(), types.ApplyPatchType, b, opts)
+		if record != nil {
+			state := "已应用"
+			if patchErr != nil {
+				state = "结果未知"
+			}
+			if err := record(index, state, patchErr); err != nil {
+				return err
+			}
+		}
+		if err := patchErr; err != nil {
 			verb := "应用"
 			if dryRun {
 				verb = "预检"

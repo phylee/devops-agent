@@ -5,7 +5,12 @@ import (
 	"errors"
 )
 
+type ResourceApply struct {
+	Resource, State, Problem string
+}
+
 type Release struct {
+	Resources                                                                                                                                             []ResourceApply
 	PreviousImages                                                                                                                                        []string
 	ManifestSnapshot                                                                                                                                      []manifestFile
 	ImageOverride                                                                                                                                         string

@@ -376,6 +376,12 @@ func (e *Engine) approveKubeRelease(probe Release) error {
 		}
 	}
 
+	if r.Mode == "清单" {
+		r.Resources = make([]ResourceApply, len(plan.Documents))
+		for i, d := range plan.Documents {
+			r.Resources[i] = ResourceApply{Resource: d.Object.GetKind() + "/" + d.Object.GetNamespace() + "/" + d.Object.GetName(), State: "待执行"}
+		}
+	}
 	r.State = "待核对"
 	r.Started = now()
 	b, _ := json.Marshal(r)
@@ -388,12 +394,21 @@ func (e *Engine) approveKubeRelease(probe Release) error {
 	}
 
 	if r.Mode == "清单" {
-		err = k.applyManifestPlan(ctx, env, plan, false)
+		err = k.applyManifestPlanTracked(ctx, env, plan, false, func(i int, state string, cause error) error {
+			r.Resources[i].State = state
+			if cause != nil {
+				r.Resources[i].Problem = redact(cause.Error())
+			}
+			return put(e.db, "release", r.ID, r)
+		})
 	} else {
 		err = k.setImage(ctx, env, r.Image, r.ID)
 	}
 	if err != nil {
 		r.State, r.Problem = "待核对", redact(err.Error())
+		if r.Mode == "清单" {
+			r.State = "部分完成"
+		}
 		_ = put(e.db, "release", r.ID, r)
 		return fmt.Errorf("执行结果待核对: %w", err)
 	}
@@ -436,6 +451,33 @@ func (e *Engine) verifyKubeRelease(k string) (Release, error) {
 	kc, err := p.kubeClientFor(env)
 	if err != nil {
 		return r, err
+	}
+	if r.Mode == "清单" {
+		if len(r.Resources) == 0 {
+			r.State, r.Problem = "待人工确认", "缺少逐资源执行记录，请重新预览发布"
+			return r, put(e.db, "release", k, r)
+		}
+		for _, resource := range r.Resources {
+			if resource.State != "已应用" {
+				r.State, r.Problem = "部分完成", "资源未确认应用完成："+resource.Resource+"（"+resource.State+"），请重新预览发布"
+				return r, put(e.db, "release", k, r)
+			}
+		}
+		image := r.Image
+		if manifestOnly(env) {
+			image = r.ImageOverride
+		}
+		plan, planErr := releaseManifestPlan(r.Project, r, env, image)
+		if planErr == nil && len(plan.Documents) != len(r.Resources) {
+			planErr = errors.New("资源执行记录与清单不一致")
+		}
+		if planErr == nil {
+			planErr = kc.verifyManifestResources(ctx, env, plan)
+		}
+		if planErr != nil {
+			r.State, r.Problem = "待人工确认", redact(planErr.Error())
+			return r, put(e.db, "release", k, r)
+		}
 	}
 	nowAt := time.Now()
 	manifest := manifestOnly(env)
