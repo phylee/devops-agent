@@ -260,3 +260,66 @@ func TestManifestFirstDeployment(t *testing.T) {
 		t.Fatalf("%+v %v", got, err)
 	}
 }
+
+func TestMultibranchTriggerAndHistory(t *testing.T) {
+	e := engine(t)
+	orig := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = orig })
+	triggered := false
+	http.DefaultTransport = transportFunc(func(r *http.Request) (*http.Response, error) {
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/crumbIssuer/api/json"):
+			return jenkinsJSON(r, 404, nil), nil
+		case r.Method == "POST":
+			if r.URL.EscapedPath() != "/job/team/job/app/job/feature%252Flogin/build" {
+				t.Fatalf("wrong branch URL: %s", r.URL)
+			}
+			triggered = true
+			return jenkinsJSON(r, 201, nil), nil
+		case strings.HasSuffix(r.URL.Path, "/api/json"):
+			if !strings.Contains(r.URL.Query().Get("tree"), "jobs[name,builds[") {
+				t.Fatal(r.URL)
+			}
+			return jenkinsJSON(r, 200, map[string]any{"jobs": []any{
+				map[string]any{"name": "main", "builds": []jenkinsBuild{{Number: 99, Timestamp: 1000, Duration: 9000}}},
+				map[string]any{"name": "feature%2Flogin", "builds": []jenkinsBuild{{Number: 1, Timestamp: 2000}}},
+			}}), nil
+		}
+		return nil, fmt.Errorf("unexpected request %s", r.URL)
+	})
+	p := Platform{CI: CIConfig{Provider: "jenkins", URL: "https://ci.example", Job: "team/app", Multibranch: true}}
+	if err := e.SavePlatform("project", p); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.TriggerBuild("project", "feature/login", nil); err != nil {
+		t.Fatal(err)
+	}
+	if !triggered {
+		t.Fatal("not triggered")
+	}
+	runs, err := e.BuildRuns("project")
+	if err != nil || len(runs) != 2 {
+		t.Fatalf("%+v %v", runs, err)
+	}
+	if runs[0].Branch != "feature/login" || runs[0].ID != 1 || !strings.Contains(runs[0].URL, "feature%252Flogin/1/") {
+		t.Fatalf("%+v", runs)
+	}
+	p.CI.Multibranch = false
+	if err := e.SavePlatform("project", p); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.TriggerBuild("project", "dev", nil); err == nil {
+		t.Fatal("silently discarded branch")
+	}
+}
+
+func TestBuildHistoryStartTimeDescending(t *testing.T) {
+	runs := newestBuildRuns([]Run{
+		{ID: 9, CreatedAt: "2026-01-01T00:00:00Z", UpdatedAt: "2026-01-03T00:00:00Z"},
+		{ID: 10, CreatedAt: "2026-01-02T00:00:00Z"},
+		{ID: 11, CreatedAt: "2026-01-02T00:00:00Z"},
+	})
+	if runs[0].ID != 11 || runs[1].ID != 10 || runs[2].ID != 9 {
+		t.Fatal(runs)
+	}
+}

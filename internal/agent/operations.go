@@ -61,6 +61,7 @@ type Platform struct {
 	Environments                                              []Environment
 }
 type Run struct {
+	CreatedAt  string `json:"created_at"`
 	Path       string `json:"path"`
 	UpdatedAt  string `json:"updated_at"`
 	ID         int64  `json:"id"`

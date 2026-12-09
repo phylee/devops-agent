@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 	"time"
 )
@@ -42,17 +43,27 @@ func (e *Engine) TriggerBuild(project, ref string, inputs map[string]string) (st
 		if !validJobPath(p.CI.Job) {
 			return "", errors.New("请配置完整 Jenkins 作业路径")
 		}
+		job := p.CI.Job
+		if p.CI.Multibranch {
+			if ref == "" || ref == "." || ref == ".." || strings.ContainsAny(ref, "\x00\r\n") {
+				return "", errors.New("请输入有效分支名")
+			}
+			// Jenkins encodes slash-containing branch names before URL escaping.
+			job += "/" + url.PathEscape(ref)
+		} else if ref != "" && p.CI.BranchParam == "" {
+			return "", errors.New("请在 CI 连接中配置普通 Job 的分支参数名，或启用多分支 Pipeline")
+		}
 		params := url.Values{}
 		for k, v := range inputs {
 			params.Set(k, v)
 		}
-		if p.CI.BranchParam != "" && ref != "" {
+		if !p.CI.Multibranch && p.CI.BranchParam != "" && ref != "" {
 			params.Set(p.CI.BranchParam, ref)
 		}
 		if len(params) > 0 {
-			return c.postBuild(ctx, p.CI.Job, params)
+			return c.postBuild(ctx, job, params)
 		}
-		res, err := c.post(ctx, c.jobURL(p.CI.Job)+"/build")
+		res, err := c.post(ctx, c.jobURL(job)+"/build")
 		if err != nil {
 			return "", err
 		}
@@ -84,13 +95,44 @@ func (e *Engine) BuildRuns(project string) ([]Run, error) {
 		if !validJobPath(p.CI.Job) {
 			return nil, errors.New("请配置 Jenkins 作业路径")
 		}
-		var data struct{ Builds []jenkinsBuild }
-		err = c.getJSON(ctx, c.jobURL(p.CI.Job)+"/api/json?tree=builds[number,url,result,building,displayName,timestamp,duration]{0,20}", &data)
-		runs := []Run{}
-		for _, b := range data.Builds {
-			runs = append(runs, jenkinsRun(b, p.CI.Job, "", c.buildURL(c.jobURL(p.CI.Job), b.Number), c.base))
+		tree := "builds[number,url,result,building,displayName,timestamp,duration,actions[parameters[name,value],lastBuiltRevision[branch[name]]]]{0,20}"
+		var data struct {
+			Builds []jenkinsBuild
+			Jobs   []struct {
+				Name   string
+				Builds []jenkinsBuild
+			}
 		}
-		return runs, err
+		if p.CI.Multibranch {
+			tree = "jobs[name," + tree + "]"
+		}
+		if err := c.getJSON(ctx, c.jobURL(p.CI.Job)+"/api/json?tree="+url.QueryEscape(tree), &data); err != nil {
+			return nil, err
+		}
+		runs := []Run{}
+		appendBuilds := func(builds []jenkinsBuild, job, branch string) {
+			for _, b := range builds {
+				branchName := branch
+				if branchName == "" {
+					branchName = p.jenkinsBranch(b, jenkinsRef{})
+				}
+				r := jenkinsRun(b, job, branchName, c.buildURL(c.jobURL(job), b.Number), c.base)
+				r.CreatedAt = time.UnixMilli(b.Timestamp).UTC().Format(time.RFC3339Nano)
+				runs = append(runs, r)
+			}
+		}
+		if p.CI.Multibranch {
+			for _, j := range data.Jobs {
+				branch, err := url.PathUnescape(j.Name)
+				if err != nil {
+					branch = j.Name
+				}
+				appendBuilds(j.Builds, p.CI.Job+"/"+j.Name, branch)
+			}
+		} else {
+			appendBuilds(data.Builds, p.CI.Job, "")
+		}
+		return newestBuildRuns(runs), nil
 	}
 	if !repoName.MatchString(p.Repository) {
 		return nil, errors.New("请配置 GitHub 仓库")
@@ -103,7 +145,30 @@ func (e *Engine) BuildRuns(project string) ([]Run, error) {
 		Runs []Run `json:"workflow_runs"`
 	}
 	err = p.github(ctx, "GET", path, nil, &data)
-	return data.Runs, err
+	return newestBuildRuns(data.Runs), err
+}
+
+// Sort by start time so a long-running old build cannot jump above newer builds.
+func newestBuildRuns(runs []Run) []Run {
+	sort.SliceStable(runs, func(i, j int) bool {
+		timestamp := func(r Run) time.Time {
+			value := r.CreatedAt
+			if value == "" {
+				value = r.UpdatedAt
+			}
+			t, _ := time.Parse(time.RFC3339Nano, value)
+			return t
+		}
+		a, b := timestamp(runs[i]), timestamp(runs[j])
+		if a.Equal(b) {
+			return runs[i].ID > runs[j].ID
+		}
+		return a.After(b)
+	})
+	if len(runs) > 20 {
+		runs = runs[:20]
+	}
+	return runs
 }
 
 type BuildLog struct{ Name, Text, Problem string }

@@ -54,11 +54,11 @@ Go + Wails 桌面客户端。打开本地项目目录后，可以与 Agent 连�
 
 ### Jenkins
 
-- **连接。** 选择 Jenkins 后，CI 连接表单不再显示 GitHub 仓库与 Token，保存时也会清空这两个字段。`CI.URL` 是 Jenkins 根地址，可包含上下文路径（如 `https://ci.example.com/jenkins`）。`CI.Job` 是构建页只填编号时使用的**完整**默认构建作业路径；多分支作业请填到分支，例如 `team/service/main`。`CI.User` 可留空，`CI.Key` 是保存 API Token 的钥匙串服务名；填写用户名时使用 Basic 认证，否则以 Bearer 发送。
+- **连接。** 选择 Jenkins 后，CI 连接表单不再显示 GitHub 仓库与 Token，保存时也会清空这两个字段。`CI.URL` 是 Jenkins 根地址，可包含上下文路径（如 `https://ci.example.com/jenkins`）。`CI.Job` 是 Job 名称或文件夹路径，例如 `team/service`。多分支 Pipeline 填基础 Job 路径，不包含分支名，并勾选多分支选项；旧配置如 `team/service/main` 需改为 `team/service`。`CI.User` 是 API Token 所属的 Jenkins 用户名，`CI.Token` 是 API Token；填写了 Token 就必须填写用户名，认证使用 Basic（用户名:Token），两者都留空表示匿名访问。仅含 Token 的旧配置仍以 Bearer 发送，再次保存时会被拒绝。
 - **作业形态。** 勾选“多分支 Pipeline”后，环境里的 `BuildWorkflow` 填基础路径，实际路径为 `基础路径/Ref`。普通 Pipeline/Freestyle 作业填完整路径；可设置 `CI.BranchParam`（如 `BRANCH`）把 `Ref` 作为构建参数。
-- **触发构建。** 构建页触发已配置的完整作业路径；无参数使用 `/build`，有参数使用 `/buildWithParameters`。普通作业可用分支参数传递分支；多分支作业在路径中固定分支。支持最近构建、结果、Console 日志及手动刷新，单份日志超过 1 MiB 时提示到 CI 平台查看剩余内容。
+- **触发构建。** 构建页点击“触发构建”，在弹窗输入分支名即可提交。普通 Job 需在连接配置中填写与 Jenkins 一致的分支参数名（表单默认 `BRANCH`）；多分支 Pipeline 根据输入分支选择子作业，支持含 `/` 的分支。GitHub 配置仓库、Token 和工作流文件名（需启用 `workflow_dispatch`）。构建历史展示最近 20 条，按开始时间倒序，多分支 Jenkins 汇总各分支；历史中可查看结果、Console 日志并手动刷新，单份日志超过 1 MiB 时提示到 CI 平台查看剩余内容。
 - **构建检查。** 构建页可粘贴构建链接（形如 `/job/.../<number>/`，支持 URL 转义的分支名）或填写编号。失败详情从 Console 日志提取首个错误行，并通过可选的 Stage View 接口列出失败阶段。最新提交上疑似基础设施故障的 Pipeline 构建可以重试；Freestyle 作业需要安装 Rebuild 插件。
-- **来源校验。** 构建需在 `changeSets` 或 `lastBuiltRevision` 中记录提交 SHA。当前提交按 Jenkins 作业的最新构建判定，不需要 GitHub 仓库或 Token；作业未记录提交时构建页会显示说明。Jenkins 凭据只从 macOS 钥匙串读取，不写入项目配置或数据库。
+- **来源校验。** 构建需在 `changeSets` 或 `lastBuiltRevision` 中记录提交 SHA。当前提交按 Jenkins 作业的最新构建判定，不需要 GitHub 仓库或 Token；作业未记录提交时构建页会显示说明。Jenkins 凭据只保存在本地 `config/tokens.json`（0600），不写入项目配置或数据库。
 
 ## 本地修改和调试
 
