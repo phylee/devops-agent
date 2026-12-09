@@ -11,16 +11,17 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 )
 
-// Server 保存一个 MCP 服务配置。Token 和 Secrets 的值保存在 config/tokens.json，
-// SQLite 里只留 Secrets 的变量名。
 type Server struct {
 	ID, Name, Transport, Command, Dir, URL, Version string
 	Args                                            []string
 	Env, Secrets                                    map[string]string
-	Token                                           string
+	// Token 是 Streamable HTTP 的 Bearer 凭据。Token 和 Secrets 的值保存在
+	// config/tokens.json，SQLite 里只留 Secrets 的变量名。
+	Token string
 }
 type Tool struct {
 	Name, Description, Hash string
@@ -35,11 +36,22 @@ type ServerView struct {
 type Grant struct{ Project, Server, Version, Tool, Hash string }
 type connection struct {
 	session *mcp.ClientSession
-	tools   []Tool
-	at      string
+	version string
+	// tools 是最近一次发现的工具清单。刷新和读取都通过原子指针完成，
+	// 这样 tools/list 的网络往返不会挡住读取清单的界面。
+	tools atomic.Pointer[[]Tool]
+	at    string
 }
 
 func (c *connection) close() { c.session.Close() }
+
+// toolList 返回工具清单的副本，调用方可以随意持有和修改。
+func (c *connection) toolList() []Tool {
+	if p := c.tools.Load(); p != nil {
+		return append([]Tool(nil), (*p)...)
+	}
+	return nil
+}
 
 type authTransport struct{ token string }
 
@@ -52,8 +64,6 @@ func (a authTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 func (e *Engine) SaveServer(s Server) (Server, error) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
 	if strings.TrimSpace(s.Name) == "" {
 		return s, errors.New("请输入名称")
 	}
@@ -105,7 +115,11 @@ func (e *Engine) SaveServer(s Server) (Server, error) {
 		return s, err
 	}
 	s.Token, s.Secrets = token, secrets
-	e.disconnect(s.ID)
+	// 配置已变，旧会话立即失效：锁内只摘下指针，关闭放到锁外。
+	e.mu.Lock()
+	old := e.detach(s.ID)
+	e.mu.Unlock()
+	closeSession(old)
 	return s, nil
 }
 
@@ -130,25 +144,45 @@ func (e *Engine) server(k string) (Server, error) {
 	fillServerTokens(&s, tokens)
 	return s, nil
 }
-func (e *Engine) disconnect(k string) {
-	if c := e.sessions[k]; c != nil {
-		c.close()
-		delete(e.sessions, k)
-	}
+
+// detach 在已持有 e.mu 时摘下会话。关闭会话要等子进程退出或连接收尾，
+// 调用方必须把关闭放到锁外，避免占住全局锁。
+func (e *Engine) detach(k string) *connection {
+	c := e.sessions[k]
+	delete(e.sessions, k)
+	return c
 }
-func (e *Engine) Disconnect(k string) { e.mu.Lock(); defer e.mu.Unlock(); e.disconnect(k) }
-func (e *Engine) RemoveServer(k string) error {
+
+// session 在锁内取出会话指针，之后的调用都不再持有 e.mu。
+func (e *Engine) session(k string) *connection {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	e.disconnect(k)
+	return e.sessions[k]
+}
+
+func closeSession(c *connection) {
+	if c != nil {
+		c.close()
+	}
+}
+
+func (e *Engine) Disconnect(k string) {
+	e.mu.Lock()
+	old := e.detach(k)
+	e.mu.Unlock()
+	closeSession(old)
+}
+func (e *Engine) RemoveServer(k string) error {
+	e.mu.Lock()
+	old := e.detach(k)
+	e.mu.Unlock()
+	closeSession(old)
 	if _, err := e.db.Exec(`DELETE FROM objects WHERE (kind='server' AND id=?) OR (kind='grant' AND json_extract(data,'$.Server')=?) OR (kind='last-connection' AND id=?)`, k, k, k); err != nil {
 		return err
 	}
 	return e.replaceTokens("server:"+k+":", nil)
 }
 func (e *Engine) Servers() ([]ServerView, error) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
 	ss, err := list[Server](e, "server")
 	if err != nil {
 		return nil, err
@@ -157,14 +191,20 @@ func (e *Engine) Servers() ([]ServerView, error) {
 	if err != nil {
 		return nil, err
 	}
+	e.mu.Lock()
+	live := make(map[string]*connection, len(e.sessions))
+	for k, c := range e.sessions {
+		live[k] = c
+	}
+	e.mu.Unlock()
 	out := []ServerView{}
 	for _, s := range ss {
 		fillServerTokens(&s, tokens)
 		v := ServerView{Server: s}
 		v.LastSuccess, _ = get[string](e, "last-connection", s.ID)
-		if c := e.sessions[s.ID]; c != nil {
+		if c := live[s.ID]; c != nil {
 			v.Connected = true
-			v.Tools = c.tools
+			v.Tools = c.toolList()
 			v.LastSuccess = c.at
 		}
 		out = append(out, v)
@@ -192,13 +232,15 @@ func discover(ctx context.Context, s *mcp.ClientSession) ([]Tool, error) {
 	return out, nil
 }
 func (e *Engine) Connect(k string) error {
-	e.mu.Lock()
-	defer e.mu.Unlock()
 	s, err := e.server(k)
 	if err != nil {
 		return err
 	}
-	e.disconnect(k)
+	// 先摘下并关闭旧会话，再在锁外完成握手与工具发现。
+	e.mu.Lock()
+	old := e.detach(k)
+	e.mu.Unlock()
+	closeSession(old)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	var tr mcp.Transport
@@ -233,7 +275,19 @@ func (e *Engine) Connect(k string) error {
 		session.Close()
 		return err
 	}
-	e.sessions[k] = &connection{session, tools, at}
+	// 握手期间配置可能被改过，版本对不上就丢弃这次连接。
+	if latest, err := get[Server](e, "server", k); err != nil || latest.Version != s.Version {
+		session.Close()
+		return errors.New("服务器配置已变更，请重新连接")
+	}
+	c := &connection{session: session, version: s.Version, at: at}
+	c.tools.Store(&tools)
+	// 并发连接同一服务时后来者覆盖先来者，被覆盖的会话同样在锁外关闭。
+	e.mu.Lock()
+	prev := e.sessions[k]
+	e.sessions[k] = c
+	e.mu.Unlock()
+	closeSession(prev)
 	return nil
 }
 func grantKey(p, s, t string) string { b, _ := json.Marshal([]string{p, s, t}); return digest(b) }
@@ -248,8 +302,6 @@ func (e *Engine) Grants(project string) ([]Grant, error) {
 	return out, err
 }
 func (e *Engine) Allow(project, k, name string, allowed bool) error {
-	e.mu.Lock()
-	defer e.mu.Unlock()
 	id := grantKey(project, k, name)
 	if !allowed {
 		return e.remove("grant", id)
@@ -258,8 +310,8 @@ func (e *Engine) Allow(project, k, name string, allowed bool) error {
 	if err != nil {
 		return err
 	}
-	if c := e.sessions[k]; c != nil {
-		for _, t := range c.tools {
+	if c := e.session(k); c != nil && c.version == s.Version {
+		for _, t := range c.toolList() {
 			if t.Name == name {
 				return put(e.db, "grant", id, Grant{project, k, s.Version, name, t.Hash})
 			}
@@ -268,8 +320,6 @@ func (e *Engine) Allow(project, k, name string, allowed bool) error {
 	return errors.New("请先连接并刷新工具清单")
 }
 func (e *Engine) Call(ctx context.Context, g Grant, args map[string]any) (string, error) {
-	e.mu.Lock()
-	defer e.mu.Unlock()
 	current, err := get[Grant](e, "grant", grantKey(g.Project, g.Server, g.Tool))
 	if err != nil || current != g {
 		return "", errors.New("工具授权已失效")
@@ -278,15 +328,17 @@ func (e *Engine) Call(ctx context.Context, g Grant, args map[string]any) (string
 	if err != nil || s.Version != g.Version {
 		return "", errors.New("服务器配置已变更")
 	}
-	c := e.sessions[g.Server]
-	if c == nil {
+	c := e.session(g.Server)
+	if c == nil || c.version != g.Version {
 		return "", errors.New("请先连接服务器")
 	}
-	c.tools, err = discover(ctx, c.session)
+	// 刷新工具清单和发起调用都是网络往返，期间不持有 e.mu；会话被断开时调用自行失败。
+	tools, err := discover(ctx, c.session)
 	if err != nil {
 		return "", err
 	}
-	for _, t := range c.tools {
+	c.tools.Store(&tools)
+	for _, t := range tools {
 		if t.Name == g.Tool && t.Hash == g.Hash {
 			r, err := c.session.CallTool(ctx, &mcp.CallToolParams{Name: g.Tool, Arguments: args})
 			if err != nil {

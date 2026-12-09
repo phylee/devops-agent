@@ -88,10 +88,15 @@ func (e *Engine) Close() {
 	for _, cancel := range e.workers {
 		cancel()
 	}
-	for _, c := range e.sessions {
-		c.close()
+	// 关闭会话可能等待子进程退出，摘下指针后放到锁外执行。
+	live := make([]*connection, 0, len(e.sessions))
+	for k := range e.sessions {
+		live = append(live, e.detach(k))
 	}
 	e.mu.Unlock()
+	for _, c := range live {
+		closeSession(c)
+	}
 	e.wg.Wait()
 	e.db.Close()
 	e.lock.Close()

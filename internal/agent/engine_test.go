@@ -667,6 +667,107 @@ func TestMCPTransportsAndRevocation(t *testing.T) {
 	}
 }
 
+// TestMCPRoundTripsDoNotHoldEngineLock 验证 MCP 的握手和工具调用都不占全局锁：
+// 往返挂起期间，其他需要 e.mu 的操作仍然立即返回。
+func TestMCPRoundTripsDoNotHoldEngineLock(t *testing.T) {
+	e := engine(t)
+	started := make(chan struct{}, 8)
+	callGate := make(chan struct{})
+	s := mcp.NewServer(&mcp.Implementation{Name: "test", Version: "1"}, nil)
+	mcp.AddTool(s, &mcp.Tool{Name: "slow", Description: "blocks until released"}, func(ctx context.Context, r *mcp.CallToolRequest, a struct{}) (*mcp.CallToolResult, struct{}, error) {
+		started <- struct{}{}
+		select {
+		case <-callGate:
+		case <-ctx.Done():
+			return nil, struct{}{}, ctx.Err()
+		}
+		return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: "done"}}}, struct{}{}, nil
+	})
+	handler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s }, nil)
+	// hold 非空时请求先通知测试再等放行，用来把连接卡在握手上。
+	var mu sync.Mutex
+	var hold func()
+	hit := make(chan struct{}, 8)
+	httpServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		gate := hold
+		mu.Unlock()
+		if gate != nil {
+			hit <- struct{}{}
+			gate()
+		}
+		handler.ServeHTTP(w, r)
+	}))
+	defer httpServer.Close()
+	srv, err := e.SaveServer(Server{Name: "slow", Transport: "http", URL: httpServer.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.Disconnect(srv.ID)
+
+	// lockFree 在往返挂起期间执行需要 e.mu 的操作；超时先放行再报错，避免清理时死锁。
+	lockFree := func(name string, unblock func(), fn func()) {
+		t.Helper()
+		done := make(chan struct{})
+		go func() { defer close(done); fn() }()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			unblock()
+			<-done
+			t.Fatalf("%s 被 MCP 往返占用的全局锁阻塞", name)
+		}
+	}
+
+	connectGate := make(chan struct{})
+	releaseConnect := sync.OnceFunc(func() { close(connectGate) })
+	mu.Lock()
+	hold = func() { <-connectGate }
+	mu.Unlock()
+	connecting := make(chan error, 1)
+	go func() { connecting <- e.Connect(srv.ID) }()
+	<-hit
+	lockFree("连接期间读取服务器列表", releaseConnect, func() { e.Servers() })
+	mu.Lock()
+	hold = nil
+	mu.Unlock()
+	releaseConnect()
+	if err = <-connecting; err != nil {
+		t.Fatal(err)
+	}
+	if err = e.Allow("repo", srv.ID, "slow", true); err != nil {
+		t.Fatal(err)
+	}
+	grants, err := e.Grants("repo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	task := Task{Request: Request{Project: "repo"}, ID: id(), Tools: grants}
+	if err = e.save(&task, "start"); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	called := make(chan error, 1)
+	go func() {
+		_, err := e.CallTask(ctx, task.ID, srv.ID, "slow", nil)
+		called <- err
+	}()
+	<-started
+	releaseCall := sync.OnceFunc(func() { close(callGate) })
+	lockFree("调用期间读取服务器列表", releaseCall, func() { e.Servers() })
+	lockFree("调用期间取消会话", releaseCall, func() { e.Cancel(task.ID) })
+	lockFree("调用期间归档会话", releaseCall, func() { e.ArchiveTask("repo", task.ID, true) })
+	releaseCall()
+	if err = <-called; err != nil {
+		t.Fatal(err)
+	}
+	views, err := e.Servers()
+	if err != nil || len(views) != 1 || !views[0].Connected || len(views[0].Tools) != 1 {
+		t.Fatalf("调用后的连接状态不对: %+v %v", views, err)
+	}
+}
+
 func TestPinnedSkillsAcrossRunningTasks(t *testing.T) {
 	e := engine(t)
 	p := fixture(t)
