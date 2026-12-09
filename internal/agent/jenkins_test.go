@@ -178,7 +178,7 @@ platform:
     url: https://ci.example.com
     job: team/service/main
     user: bot
-    key: devops-agent-jenkins
+    token: devops-agent-jenkins
     multibranch: true
   environments:
     - name: staging
@@ -199,7 +199,7 @@ platform:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.CI.Provider != "jenkins" || p.CI.URL != "https://ci.example.com" || p.CI.Job != "team/service/main" || !p.CI.Multibranch || len(p.Environments) != 1 || p.Environments[0].BuildWorkflow != "team/service" {
+	if p.CI.Provider != "jenkins" || p.CI.URL != "https://ci.example.com" || p.CI.Job != "team/service/main" || p.CI.Token != "devops-agent-jenkins" || !p.CI.Multibranch || len(p.Environments) != 1 || p.Environments[0].BuildWorkflow != "team/service" {
 		t.Fatalf("%+v", p)
 	}
 	if err := engine(t).SavePlatform("yaml", p); err != nil {
@@ -217,14 +217,20 @@ func TestJenkinsPlatformValidation(t *testing.T) {
 	if p, err := e.Platform("ok"); err != nil || p.CI.Provider != "jenkins" {
 		t.Fatalf("%+v %v", p, err)
 	}
+	if err := e.SavePlatform("token", Platform{CI: CIConfig{Provider: "jenkins", URL: "https://jenkins.local", Job: "team/repo/main", Multibranch: true, User: "bot", Token: "jenkins-fixture-token"}, Environments: []Environment{env}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.SavePlatform("token-only", Platform{CI: CIConfig{Provider: "jenkins", URL: "https://jenkins.local", Job: "team/repo/main", Multibranch: true, Token: "jenkins-fixture-token"}, Environments: []Environment{env}}); err == nil || !strings.Contains(err.Error(), "用户名") {
+		t.Fatalf("token without user accepted: %v", err)
+	}
 	if err := e.SavePlatform("unicode", Platform{CI: CIConfig{Provider: "jenkins", URL: "https://jenkins.local", Job: "团队/服务 main"}, Environments: []Environment{env}}); err != nil {
 		t.Fatalf("unicode job path rejected: %v", err)
 	}
-	if err := e.SavePlatform("clear", Platform{Repository: "fixture/test", GitHubKey: "gh", CI: CIConfig{Provider: "jenkins", URL: "https://jenkins.local", Job: "team/repo/main", Multibranch: true}, Environments: []Environment{env}}); err != nil {
+	if err := e.SavePlatform("clear", Platform{Repository: "fixture/test", GitHubToken: "gh", CI: CIConfig{Provider: "jenkins", URL: "https://jenkins.local", Job: "team/repo/main", Multibranch: true}, Environments: []Environment{env}}); err != nil {
 		t.Fatal(err)
 	}
 	cleared, err := e.Platform("clear")
-	if err != nil || cleared.Repository != "" || cleared.GitHubKey != "" {
+	if err != nil || cleared.Repository != "" || cleared.GitHubToken != "" {
 		t.Fatalf("jenkins kept github fields: %+v %v", cleared, err)
 	}
 	if err := e.SavePlatform("partial", Platform{CI: CIConfig{URL: "https://jenkins.local", Job: "team/repo/main", Multibranch: true}, Environments: []Environment{env}}); err != nil {

@@ -612,6 +612,10 @@ func TestStdioHelper(t *testing.T) {
 	if os.Getenv("DEVOPS_MCP_HELPER") != "1" {
 		return
 	}
+	// 设置了期望值时，敏感环境变量必须由客户端从凭据文件注入。
+	if want := os.Getenv("DEVOPS_MCP_HELPER_TOKEN"); want != "" && os.Getenv("HELPER_TOKEN") != want {
+		os.Exit(3)
+	}
 	if err := testServer().Run(context.Background(), &mcp.StdioTransport{}); err != nil {
 		os.Exit(1)
 	}

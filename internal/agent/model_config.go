@@ -13,14 +13,15 @@ import (
 )
 
 // Model 是可以在设置里维护的模型配置（端点、模型名、凭据）。
+// API Key 明文保存在 config/models.json（0600），不再引用钥匙串。
 type Model struct {
-	ID, Name, Endpoint, Model, KeyRef string
-	HasAPIKey                         bool
+	ID, Name, Endpoint, Model string
+	HasAPIKey                 bool
 }
 
 type storedModel struct {
-	ID, Name, Endpoint, Model, KeyRef string
-	APIKey                            string `json:"apiKey,omitempty"`
+	ID, Name, Endpoint, Model string
+	APIKey                    string `json:"apiKey,omitempty"`
 }
 
 type modelsFile struct {
@@ -39,7 +40,7 @@ func defaultSettings() Settings {
 }
 
 func modelView(m storedModel) Model {
-	return Model{ID: m.ID, Name: m.Name, Endpoint: m.Endpoint, Model: m.Model, KeyRef: m.KeyRef, HasAPIKey: m.APIKey != "" || m.KeyRef != ""}
+	return Model{ID: m.ID, Name: m.Name, Endpoint: m.Endpoint, Model: m.Model, HasAPIKey: m.APIKey != ""}
 }
 
 func activeStored(f modelsFile) *storedModel {
@@ -91,7 +92,7 @@ func (e *Engine) Settings() (Settings, error) {
 	}
 	if m := activeStored(f); m != nil {
 		s.ModelID, s.Endpoint, s.Model = m.ID, m.Endpoint, m.Model
-		s.KeyRef, s.HasAPIKey = m.KeyRef, m.APIKey != "" || m.KeyRef != ""
+		s.HasAPIKey = m.APIKey != ""
 	}
 	if f.MaxSteps >= 4 && f.MaxSteps <= 200 {
 		s.MaxSteps = f.MaxSteps
@@ -160,19 +161,19 @@ func (e *Engine) SaveModel(m Model, input string, clear bool) (Model, error) {
 		next.Name, next.Endpoint, next.Model = name, endpoint, modelName
 		switch {
 		case clear:
-			next.APIKey, next.KeyRef = "", ""
+			next.APIKey = ""
 		case input != "":
-			next.APIKey, next.KeyRef = input, ""
-		case (next.APIKey != "" || next.KeyRef != "") && strings.TrimRight(endpoint, "/") != strings.TrimRight(f.Models[index].Endpoint, "/"):
+			next.APIKey = input
+		case next.APIKey != "" && strings.TrimRight(endpoint, "/") != strings.TrimRight(f.Models[index].Endpoint, "/"):
 			return Model{}, errors.New("更换模型地址时，请重新输入 API Key，或选择清除原密钥")
 		}
 	} else {
 		next.ID = id()
 		if clear {
-			next.APIKey, next.KeyRef = "", ""
+			next.APIKey = ""
 		}
 		if input != "" {
-			next.APIKey, next.KeyRef = input, ""
+			next.APIKey = input
 		}
 		f.Models = append(f.Models, next)
 		index = len(f.Models) - 1
@@ -281,11 +282,10 @@ func (e *Engine) migrateModels() error {
 	if b, err := os.ReadFile(e.legacyModelPath()); err == nil {
 		var old struct {
 			Endpoint, Model string
-			KeyRef          string
 			APIKey          string `json:"apiKey,omitempty"`
 		}
 		if json.Unmarshal(b, &old) == nil {
-			legacy = storedModel{Endpoint: old.Endpoint, Model: old.Model, KeyRef: old.KeyRef, APIKey: old.APIKey}
+			legacy = storedModel{Endpoint: old.Endpoint, Model: old.Model, APIKey: old.APIKey}
 		}
 	}
 	if legacy.Endpoint == "" {
@@ -333,7 +333,7 @@ func legacyFromProjects(dir string) storedModel {
 	if json.Unmarshal(b, &legacy) != nil || legacy.Settings.Endpoint == "" {
 		return storedModel{}
 	}
-	return storedModel{Name: legacy.Settings.Model, Endpoint: legacy.Settings.Endpoint, Model: legacy.Settings.Model, KeyRef: legacy.Settings.KeyRef, APIKey: legacy.APIKey}
+	return storedModel{Name: legacy.Settings.Model, Endpoint: legacy.Settings.Endpoint, Model: legacy.Settings.Model, APIKey: legacy.APIKey}
 }
 
 // ModelKey 返回已保存的模型密钥，供用户在设置里查看或复制。
@@ -346,13 +346,7 @@ func (e *Engine) ModelKey(modelID string) (string, error) {
 		if m.ID != modelID {
 			continue
 		}
-		if m.APIKey != "" {
-			return m.APIKey, nil
-		}
-		if m.KeyRef != "" {
-			return key(context.Background(), m.KeyRef)
-		}
-		return "", nil
+		return m.APIKey, nil
 	}
 	return "", errors.New("模型配置不存在")
 }
@@ -374,14 +368,7 @@ func (e *Engine) ModelList(endpoint, modelID, apiKey string) ([]string, error) {
 			if m.ID != modelID {
 				continue
 			}
-			if m.APIKey != "" {
-				token = m.APIKey
-			} else {
-				token, err = key(context.Background(), m.KeyRef)
-				if err != nil {
-					return nil, err
-				}
-			}
+			token = m.APIKey
 			break
 		}
 	}
@@ -405,7 +392,7 @@ func (e *Engine) ModelList(endpoint, modelID, apiKey string) ([]string, error) {
 }
 
 // modelToken 返回指定模型配置中的凭据。
-func (e *Engine) modelToken(ctx context.Context, modelID, endpoint string) (string, error) {
+func (e *Engine) modelToken(modelID, endpoint string) (string, error) {
 	f, err := e.readModels()
 	if err != nil {
 		return "", err
@@ -427,9 +414,5 @@ func (e *Engine) modelToken(ctx context.Context, modelID, endpoint string) (stri
 	if found.Endpoint != endpoint {
 		return "", errors.New("模型连接已变更，请重试")
 	}
-	if found.APIKey != "" {
-		return found.APIKey, nil
-	}
-	// Preserve existing installations until the user replaces or clears the legacy reference.
-	return key(ctx, found.KeyRef)
+	return found.APIKey, nil
 }

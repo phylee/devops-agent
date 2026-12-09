@@ -14,10 +14,13 @@ import (
 	"time"
 )
 
+// Server 保存一个 MCP 服务配置。Token 和 Secrets 的值保存在 config/tokens.json，
+// SQLite 里只留 Secrets 的变量名。
 type Server struct {
-	ID, Name, Transport, Command, Dir, URL, KeyRef, Version string
-	Args                                                    []string
-	Env, SecretEnv                                          map[string]string
+	ID, Name, Transport, Command, Dir, URL, Version string
+	Args                                            []string
+	Env, Secrets                                    map[string]string
+	Token                                           string
 }
 type Tool struct {
 	Name, Description, Hash string
@@ -66,16 +69,65 @@ func (e *Engine) SaveServer(s Server) (Server, error) {
 	default:
 		return s, errors.New("传输类型无效")
 	}
+	if err := validSecret(s.Token); err != nil {
+		return s, err
+	}
+	for name, v := range s.Secrets {
+		if strings.TrimSpace(name) == "" {
+			return s, errors.New("敏感环境变量名不能为空")
+		}
+		if err := validSecret(v); err != nil {
+			return s, err
+		}
+	}
 	if s.ID == "" {
 		s.ID = id()
 	}
+	token, secrets := s.Token, s.Secrets
+	// 凭据不进 SQLite，也不参与版本摘要：轮换 Token 不会让已授权的工具失效。
+	names := map[string]string{}
+	values := map[string]string{serverTokenKey(s.ID): token}
+	for name, v := range secrets {
+		names[name] = ""
+		values[serverSecretKey(s.ID, name)] = v
+	}
+	if len(names) == 0 {
+		names = nil
+	}
+	s.Token, s.Secrets = "", names
 	s.Version = ""
 	b, _ := json.Marshal(s)
 	s.Version = digest(b)
 	if err := put(e.db, "server", s.ID, s); err != nil {
 		return s, err
 	}
+	if err := e.replaceTokens("server:"+s.ID+":", values); err != nil {
+		return s, err
+	}
+	s.Token, s.Secrets = token, secrets
 	e.disconnect(s.ID)
+	return s, nil
+}
+
+// fillServerTokens 把凭据文件里的值回填到从 SQLite 读出的服务配置。
+func fillServerTokens(s *Server, tokens map[string]string) {
+	s.Token = tokens[serverTokenKey(s.ID)]
+	for name := range s.Secrets {
+		s.Secrets[name] = tokens[serverSecretKey(s.ID, name)]
+	}
+}
+
+// server 读取一个服务配置并回填凭据，连接和调用都从这里取 Token。
+func (e *Engine) server(k string) (Server, error) {
+	s, err := get[Server](e, "server", k)
+	if err != nil {
+		return s, err
+	}
+	tokens, err := e.readTokens()
+	if err != nil {
+		return s, err
+	}
+	fillServerTokens(&s, tokens)
 	return s, nil
 }
 func (e *Engine) disconnect(k string) {
@@ -89,15 +141,25 @@ func (e *Engine) RemoveServer(k string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	e.disconnect(k)
-	_, err := e.db.Exec(`DELETE FROM objects WHERE (kind='server' AND id=?) OR (kind='grant' AND json_extract(data,'$.Server')=?) OR (kind='last-connection' AND id=?)`, k, k, k)
-	return err
+	if _, err := e.db.Exec(`DELETE FROM objects WHERE (kind='server' AND id=?) OR (kind='grant' AND json_extract(data,'$.Server')=?) OR (kind='last-connection' AND id=?)`, k, k, k); err != nil {
+		return err
+	}
+	return e.replaceTokens("server:"+k+":", nil)
 }
 func (e *Engine) Servers() ([]ServerView, error) {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	ss, err := list[Server](e, "server")
+	if err != nil {
+		return nil, err
+	}
+	tokens, err := e.readTokens()
+	if err != nil {
+		return nil, err
+	}
 	out := []ServerView{}
 	for _, s := range ss {
+		fillServerTokens(&s, tokens)
 		v := ServerView{Server: s}
 		v.LastSuccess, _ = get[string](e, "last-connection", s.ID)
 		if c := e.sessions[s.ID]; c != nil {
@@ -107,7 +169,7 @@ func (e *Engine) Servers() ([]ServerView, error) {
 		}
 		out = append(out, v)
 	}
-	return out, err
+	return out, nil
 }
 func discover(ctx context.Context, s *mcp.ClientSession) ([]Tool, error) {
 	out := []Tool{}
@@ -132,7 +194,7 @@ func discover(ctx context.Context, s *mcp.ClientSession) ([]Tool, error) {
 func (e *Engine) Connect(k string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	s, err := get[Server](e, "server", k)
+	s, err := e.server(k)
 	if err != nil {
 		return err
 	}
@@ -147,20 +209,15 @@ func (e *Engine) Connect(k string) error {
 		for k, v := range s.Env {
 			cmd.Env = append(cmd.Env, k+"="+v)
 		}
-		for k, ref := range s.SecretEnv {
-			v, err := key(ctx, ref)
-			if err != nil {
-				return err
+		for name, v := range s.Secrets {
+			if v == "" {
+				return fmt.Errorf("环境变量 %s 未填写 Token", name)
 			}
-			cmd.Env = append(cmd.Env, k+"="+v)
+			cmd.Env = append(cmd.Env, name+"="+v)
 		}
 		tr = &mcp.CommandTransport{Command: cmd, TerminateDuration: time.Second}
 	} else {
-		v, err := key(ctx, s.KeyRef)
-		if err != nil {
-			return err
-		}
-		tr = &mcp.StreamableClientTransport{Endpoint: s.URL, HTTPClient: &http.Client{Transport: authTransport{v}, CheckRedirect: noRedirect}, MaxRetries: -1}
+		tr = &mcp.StreamableClientTransport{Endpoint: s.URL, HTTPClient: &http.Client{Transport: authTransport{s.Token}, CheckRedirect: noRedirect}, MaxRetries: -1}
 	}
 	session, err := mcp.NewClient(&mcp.Implementation{Name: "devops-agent", Version: "0.1"}, nil).Connect(ctx, tr, nil)
 	if err != nil {

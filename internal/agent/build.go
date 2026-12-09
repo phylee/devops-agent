@@ -35,7 +35,7 @@ func (e *Engine) TriggerBuild(project, ref string, inputs map[string]string) (st
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	if p.ciProvider() == "jenkins" {
-		c, err := p.jenkins(ctx)
+		c, err := p.jenkins()
 		if err != nil {
 			return "", err
 		}
@@ -77,7 +77,7 @@ func (e *Engine) BuildRuns(project string) ([]Run, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	if p.ciProvider() == "jenkins" {
-		c, err := p.jenkins(ctx)
+		c, err := p.jenkins()
 		if err != nil {
 			return nil, err
 		}

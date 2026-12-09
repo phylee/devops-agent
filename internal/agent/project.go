@@ -26,7 +26,7 @@ type Project struct {
 type Settings struct {
 	HasAPIKey                        bool
 	MaxSteps, Minutes, RetentionDays int
-	ModelID, Endpoint, Model, KeyRef string
+	ModelID, Endpoint, Model         string
 }
 type limitBuffer struct {
 	bytes.Buffer
@@ -167,11 +167,4 @@ func validateEndpoint(raw string) error {
 		return errors.New("远程端点必须使用 HTTPS")
 	}
 	return nil
-}
-func key(ctx context.Context, ref string) (string, error) {
-	if ref == "" {
-		return "", nil
-	}
-	s, err := run(ctx, "", nil, "/usr/bin/security", "find-generic-password", "-s", ref, "-w")
-	return strings.TrimSuffix(s, "\n"), err
 }

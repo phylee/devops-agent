@@ -21,6 +21,7 @@ type Engine struct {
 	db         *sql.DB
 	Dir        string
 	mu         sync.Mutex
+	tokenMu    sync.Mutex
 	fileLocks  sync.Map
 	fileOwners sync.Map
 	workers    map[string]context.CancelFunc

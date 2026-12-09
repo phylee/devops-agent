@@ -58,11 +58,11 @@ func TestModelConfigLifecycle(t *testing.T) {
 		t.Fatalf("switched model: %+v %v", s, err)
 	}
 	ctx := context.Background()
-	token, err := e.modelToken(ctx, b.ID, b.Endpoint)
+	token, err := e.modelToken(b.ID, b.Endpoint)
 	if err != nil || token != first {
 		t.Fatal("wrong token for active model", err)
 	}
-	if token, err = e.modelToken(ctx, a.ID, a.Endpoint); err != nil || token != "" {
+	if token, err = e.modelToken(a.ID, a.Endpoint); err != nil || token != "" {
 		t.Fatal("tokens must not leak across models", err)
 	}
 	if _, err := e.SaveModel(Model{ID: b.ID, Name: b.Name, Endpoint: "https://other.example/v1", Model: b.Model}, "", false); err == nil {
@@ -94,7 +94,7 @@ func TestModelConfigLifecycle(t *testing.T) {
 	if err != nil || s.ModelID != a.ID || s.Endpoint != a.Endpoint {
 		t.Fatalf("fallback after removal: %+v %v", s, err)
 	}
-	if _, err := e.modelToken(ctx, b.ID, b.Endpoint); err == nil {
+	if _, err := e.modelToken(b.ID, b.Endpoint); err == nil {
 		t.Fatal("removed model still usable")
 	}
 	if _, err := e.SaveModel(Model{ID: a.ID, Name: a.Name, Endpoint: a.Endpoint, Model: a.Model}, "", true); err != nil {

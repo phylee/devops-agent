@@ -51,7 +51,7 @@ type Observability struct {
 
 type Connection struct {
     ID, Name, Kind string // grafana | elasticsearch | prometheus | loki
-    URL, KeyRef    string // 密钥只存钥匙串服务名
+    URL, Token     string // 密钥只存本地凭据文件
     Grafana *GrafanaOptions
     Elastic *ElasticOptions
 }
@@ -164,7 +164,7 @@ type ChangeEvent struct {
 
 ### 4.1 Grafana
 
-- 认证：`Authorization: Bearer <service account token>`，token 存钥匙串；URL 必须是 HTTPS
+- 认证：`Authorization: Bearer <service account token>`，token 存本地凭据文件；URL 必须是 HTTPS
   （回环地址允许 HTTP，沿用 `validateEndpoint`）。
 - 指标/日志：`POST {URL}/api/ds/query`，请求体包含 `from`/`to`（毫秒）、
   `queries: [{refId, datasource: {type, uid}, expr, instant, range}]`。
@@ -178,7 +178,7 @@ type ChangeEvent struct {
 
 ### 4.2 Elasticsearch
 
-- 支持 Elasticsearch 7/8 与 OpenSearch；认证 `ApiKey` 或 Basic，凭据存钥匙串。
+- 支持 Elasticsearch 7/8 与 OpenSearch；认证 `ApiKey` 或 Basic，凭据存本地凭据文件。
 - 查询：`POST {URL}/{index}/_search`，强制带上：
   - `size <= 100`、`track_total_hits: false`、`timeout: "10s"`、`terminate_after`；
   - `sort: [{TimeField: "desc"}]`；
@@ -311,7 +311,7 @@ type Evidence struct {
 **设置 → 观测连接**
 
 - 卡片列表：Grafana / Elasticsearch / Prometheus / Loki，显示 URL、密钥状态、最近测试结果。
-- Grafana：填 URL + token ref；可填 datasource UID，或“导入数据源”（需 Admin 权限）。
+- Grafana：填 URL + token；可填 datasource UID，或“导入数据源”（需 Admin 权限）。
 - ES：填 URL、索引、时间字段、消息字段、级别字段、服务字段；支持“测试并预览一条日志”。
 
 **设置 → 环境**
@@ -331,7 +331,7 @@ type Evidence struct {
 
 ## 9. 安全与审计
 
-- 凭据：只存钥匙串服务名；所有请求在 Go 侧取密钥，不进入模型上下文和日志。
+- 凭据：只存本地 `config/tokens.json`（0600）；不进入 SQLite、模型上下文和日志。
 - 网络：沿用 `validateEndpoint`，远程必须 HTTPS，禁止 URL 内嵌凭据、查询串和片段。
 - 只读：不调用 Grafana 写接口，不调用 ES 的写入/脚本接口；service account 用最小权限。
 - 查询上限：超时、行数、字节数、并发、QPS 五道闸；空结果与失败分开计数。

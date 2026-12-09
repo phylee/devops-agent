@@ -18,10 +18,7 @@ func (p Platform) jobLog(ctx context.Context, id int64) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	v, err := key(ctx, p.GitHubKey)
-	if err != nil {
-		return "", err
-	}
+	v := p.GitHubToken
 	if v != "" {
 		req.Header.Set("Authorization", "Bearer "+v)
 	}

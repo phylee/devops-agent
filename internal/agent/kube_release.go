@@ -23,7 +23,7 @@ func (e *Engine) prepareKubeRelease(project string, p Platform, env Environment,
 	at := time.Now()
 	r := Release{
 		ID: id(), Project: project, Kind: kind, Environment: env.Name, Ref: env.Ref, SourceRun: source,
-		Expires: at.Add(5 * time.Minute).UTC().Format(time.RFC3339), PolicyHash: hashValue(p), State: "待授权",
+		Expires: at.Add(5 * time.Minute).UTC().Format(time.RFC3339), PolicyHash: p.policyHash(), State: "待授权",
 		Backend: "k8s", Mode: "镜像", Namespace: env.Namespace, WorkloadKind: env.WorkloadKind,
 		Workload: env.Workload, Container: env.Container, Image: image, Digest: imageDigest(image),
 		Manifests: append([]string(nil), env.Manifests...),
@@ -309,7 +309,7 @@ func (e *Engine) approveKubeRelease(probe Release) error {
 		return err
 	}
 	deadline, err := time.Parse(time.RFC3339, r.Expires)
-	if err != nil || !time.Now().Before(deadline) || r.State != "待授权" || hashValue(p) != r.PolicyHash {
+	if err != nil || !time.Now().Before(deadline) || r.State != "待授权" || p.policyHash() != r.PolicyHash {
 		return errors.New("审批已失效，请重新预览")
 	}
 	env, err := p.environment(r.Environment)
@@ -438,7 +438,7 @@ func (e *Engine) verifyKubeRelease(k string) (Release, error) {
 	if err != nil {
 		return r, err
 	}
-	if hashValue(p) != r.PolicyHash {
+	if p.policyHash() != r.PolicyHash {
 		r.State, r.Problem = "待人工确认", "发布绑定已变化，需要重新预览"
 		return r, put(e.db, "release", k, r)
 	}

@@ -12,10 +12,10 @@ import (
 	"time"
 )
 
-// Connection 是一个只读观测入口。凭据只保存钥匙串服务名。
+// Connection 是一个只读观测入口。Token 保存在本地凭据文件里，不进入 SQLite。
 type Connection struct {
 	ID, Name, Kind string // grafana | elasticsearch | prometheus | loki
-	URL, KeyRef    string
+	URL, Token     string
 	Grafana        *GrafanaOptions
 	Elastic        *ElasticOptions
 }
@@ -134,10 +134,10 @@ func effectiveConnections(p Platform) []Connection {
 		return false
 	}
 	if p.Prometheus != "" && !has("prometheus", p.Prometheus) {
-		out = append(out, Connection{ID: "legacy-prometheus", Name: "Prometheus", Kind: "prometheus", URL: p.Prometheus, KeyRef: p.TelemetryKey})
+		out = append(out, Connection{ID: "legacy-prometheus", Name: "Prometheus", Kind: "prometheus", URL: p.Prometheus, Token: p.TelemetryToken})
 	}
 	if p.Loki != "" && !has("loki", p.Loki) {
-		out = append(out, Connection{ID: "legacy-loki", Name: "Loki", Kind: "loki", URL: p.Loki, KeyRef: p.TelemetryKey})
+		out = append(out, Connection{ID: "legacy-loki", Name: "Loki", Kind: "loki", URL: p.Loki, Token: p.TelemetryToken})
 	}
 	return out
 }
@@ -236,7 +236,7 @@ func normalizeConnection(c *Connection) error {
 	c.Name = strings.TrimSpace(c.Name)
 	c.Kind = strings.ToLower(strings.TrimSpace(c.Kind))
 	c.URL = strings.TrimSpace(c.URL)
-	c.KeyRef = strings.TrimSpace(c.KeyRef)
+	c.Token = strings.TrimSpace(c.Token)
 	if c.ID == "" {
 		c.ID = slug(c.Name)
 	}
@@ -502,7 +502,7 @@ func (e *Engine) SaveObservability(project string, in ObservabilityInput) error 
 	if err := validateObservability(p); err != nil {
 		return err
 	}
-	return put(e.db, "platform", project, p)
+	return e.savePlatform(project, p)
 }
 
 func (e *Engine) TestConnection(project, id string) error {

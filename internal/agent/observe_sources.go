@@ -96,21 +96,19 @@ func doStatus(ctx context.Context, method, endpoint string, headers map[string]s
 	return nil
 }
 
-func (c Connection) authHeaders(ctx context.Context) (map[string]string, error) {
-	secret, err := key(ctx, c.KeyRef)
-	if err != nil {
-		return nil, err
-	}
+// authHeaders 按连接类型拼出认证头。Token 为空时不带认证头。
+func (c Connection) authHeaders() map[string]string {
+	secret := c.Token
 	h := map[string]string{}
 	if c.Grafana != nil && c.Grafana.OrgID > 0 {
 		h["X-Grafana-Org-Id"] = strconv.Itoa(c.Grafana.OrgID)
 	}
 	if secret == "" {
-		return h, nil
+		return h
 	}
 	if c.Kind != "elasticsearch" {
 		h["Authorization"] = "Bearer " + secret
-		return h, nil
+		return h
 	}
 	auth := "apikey"
 	if c.Elastic != nil && c.Elastic.Auth != "" {
@@ -125,15 +123,12 @@ func (c Connection) authHeaders(ctx context.Context) (map[string]string, error) 
 	default:
 		h["Authorization"] = "ApiKey " + secret
 	}
-	return h, nil
+	return h
 }
 
 // Test 只验证连通性与凭据是否可用，不读取业务数据。
 func (c Connection) Test(ctx context.Context) error {
-	headers, err := c.authHeaders(ctx)
-	if err != nil {
-		return err
-	}
+	headers := c.authHeaders()
 	base := strings.TrimRight(c.URL, "/")
 	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
@@ -149,7 +144,7 @@ func (c Connection) Test(ctx context.Context) error {
 		if health.Database != "" && health.Database != "ok" {
 			return fmt.Errorf("Grafana 数据库状态为 %s", health.Database)
 		}
-		if c.KeyRef != "" {
+		if c.Token != "" {
 			now := time.Now()
 			params := url.Values{"from": {strconv.FormatInt(now.Add(-time.Hour).UnixMilli(), 10)}, "to": {strconv.FormatInt(now.UnixMilli(), 10)}, "limit": {"1"}}
 			if err := doJSON(ctx, http.MethodGet, base+"/api/annotations?"+params.Encode(), headers, nil, &[]any{}); err != nil {
@@ -231,10 +226,7 @@ func (c Connection) grafanaQuery(ctx context.Context, ds GrafanaDatasource, expr
 	if ds.Type == "" {
 		return nil, fmt.Errorf("数据源 %s 缺少类型", ds.UID)
 	}
-	headers, err := c.authHeaders(ctx)
-	if err != nil {
-		return nil, err
-	}
+	headers := c.authHeaders()
 	if maxPoints < 1 {
 		maxPoints = 1
 	}
@@ -258,7 +250,7 @@ func (c Connection) grafanaQuery(ctx context.Context, ds GrafanaDatasource, expr
 	var res struct {
 		Results map[string]grafanaResult `json:"results"`
 	}
-	if err = doJSON(ctx, http.MethodPost, strings.TrimRight(c.URL, "/")+"/api/ds/query", headers, body, &res); err != nil {
+	if err := doJSON(ctx, http.MethodPost, strings.TrimRight(c.URL, "/")+"/api/ds/query", headers, body, &res); err != nil {
 		return nil, err
 	}
 	if len(res.Results) == 0 {
@@ -374,10 +366,7 @@ func grafanaTime(raw json.RawMessage) string {
 }
 
 func (c Connection) grafanaAnnotations(ctx context.Context, from, to time.Time) ([]ChangeEvent, error) {
-	headers, err := c.authHeaders(ctx)
-	if err != nil {
-		return nil, err
-	}
+	headers := c.authHeaders()
 	params := url.Values{
 		"from":  {strconv.FormatInt(from.UnixMilli(), 10)},
 		"to":    {strconv.FormatInt(to.UnixMilli(), 10)},
@@ -390,7 +379,7 @@ func (c Connection) grafanaAnnotations(ctx context.Context, from, to time.Time) 
 		DashboardUID string   `json:"dashboardUID"`
 		PanelID      int64    `json:"panelId"`
 	}
-	if err = doJSON(ctx, http.MethodGet, strings.TrimRight(c.URL, "/")+"/api/annotations?"+params.Encode(), headers, nil, &out); err != nil {
+	if err := doJSON(ctx, http.MethodGet, strings.TrimRight(c.URL, "/")+"/api/annotations?"+params.Encode(), headers, nil, &out); err != nil {
 		return nil, err
 	}
 	events := []ChangeEvent{}
@@ -411,10 +400,7 @@ func (c Connection) grafanaAnnotations(ctx context.Context, from, to time.Time) 
 }
 
 func (c Connection) promMetric(ctx context.Context, expr string, at time.Time) ([]metricSample, error) {
-	headers, err := c.authHeaders(ctx)
-	if err != nil {
-		return nil, err
-	}
+	headers := c.authHeaders()
 	params := url.Values{"query": {expr}, "time": {strconv.FormatInt(at.Unix(), 10)}}
 	var res struct {
 		Status string `json:"status"`
@@ -426,7 +412,7 @@ func (c Connection) promMetric(ctx context.Context, expr string, at time.Time) (
 			} `json:"result"`
 		} `json:"data"`
 	}
-	if err = doJSON(ctx, http.MethodGet, strings.TrimRight(c.URL, "/")+"/api/v1/query?"+params.Encode(), headers, nil, &res); err != nil {
+	if err := doJSON(ctx, http.MethodGet, strings.TrimRight(c.URL, "/")+"/api/v1/query?"+params.Encode(), headers, nil, &res); err != nil {
 		return nil, err
 	}
 	if res.Status != "success" {
@@ -454,10 +440,7 @@ func (c Connection) promMetric(ctx context.Context, expr string, at time.Time) (
 }
 
 func (c Connection) lokiLogs(ctx context.Context, check Check, env Environment, from, to time.Time) (LogResult, error) {
-	headers, err := c.authHeaders(ctx)
-	if err != nil {
-		return LogResult{}, err
-	}
+	headers := c.authHeaders()
 	params := url.Values{
 		"query":     {expandCheckQuery(check.Query, env, from, to)},
 		"start":     {strconv.FormatInt(from.UnixNano(), 10)},
@@ -473,7 +456,7 @@ func (c Connection) lokiLogs(ctx context.Context, check Check, env Environment, 
 			} `json:"result"`
 		} `json:"data"`
 	}
-	if err = doJSON(ctx, http.MethodGet, strings.TrimRight(c.URL, "/")+"/loki/api/v1/query_range?"+params.Encode(), headers, nil, &res); err != nil {
+	if err := doJSON(ctx, http.MethodGet, strings.TrimRight(c.URL, "/")+"/loki/api/v1/query_range?"+params.Encode(), headers, nil, &res); err != nil {
 		return LogResult{}, err
 	}
 	lines := []LogLine{}
@@ -508,10 +491,7 @@ func (c Connection) esLogs(ctx context.Context, check Check, env Environment, fr
 		timeField = "@timestamp"
 	}
 	wrapped := esTimeFilter(timeField, user, from, to)
-	headers, err := c.authHeaders(ctx)
-	if err != nil {
-		return LogResult{}, err
-	}
+	headers := c.authHeaders()
 	fields := c.Elastic.sourceFields()
 	body := map[string]any{
 		"size":             logLineLimit,
@@ -528,7 +508,7 @@ func (c Connection) esLogs(ctx context.Context, check Check, env Environment, fr
 			} `json:"hits"`
 		} `json:"hits"`
 	}
-	if err = doJSON(ctx, http.MethodPost, strings.TrimRight(c.URL, "/")+"/"+c.Elastic.Index+"/_search", headers, body, &res); err != nil {
+	if err := doJSON(ctx, http.MethodPost, strings.TrimRight(c.URL, "/")+"/"+c.Elastic.Index+"/_search", headers, body, &res); err != nil {
 		return LogResult{}, err
 	}
 	lines := []LogLine{}

@@ -117,7 +117,7 @@ func (c CIConfig) buildJobPath(env Environment) string {
 	return env.BuildWorkflow
 }
 
-func (p Platform) jenkins(ctx context.Context) (*jenkinsClient, error) {
+func (p Platform) jenkins() (*jenkinsClient, error) {
 	base := strings.TrimRight(strings.TrimSpace(p.CI.URL), "/")
 	if base == "" {
 		return nil, errors.New("请先登记 Jenkins 地址")
@@ -125,11 +125,7 @@ func (p Platform) jenkins(ctx context.Context) (*jenkinsClient, error) {
 	if err := validateEndpoint(base); err != nil {
 		return nil, err
 	}
-	token, err := key(ctx, p.CI.Key)
-	if err != nil {
-		return nil, err
-	}
-	return &jenkinsClient{base: base, user: p.CI.User, token: token}, nil
+	return &jenkinsClient{base: base, user: p.CI.User, token: p.CI.Token}, nil
 }
 
 func jenkinsJobPathURL(job string) string {
@@ -477,7 +473,7 @@ func parseJenkinsBuildPath(escaped string) (jobPath, jobName, jobURL string, num
 }
 
 func (p Platform) jenkinsRef(ctx context.Context, input string) (*jenkinsClient, jenkinsRef, error) {
-	c, err := p.jenkins(ctx)
+	c, err := p.jenkins()
 	if err != nil {
 		return nil, jenkinsRef{}, err
 	}
@@ -604,7 +600,7 @@ func (c *jenkinsClient) postBuild(ctx context.Context, job string, params url.Va
 }
 
 func (p Platform) retryJenkins(ctx context.Context, run Run) error {
-	c, err := p.jenkins(ctx)
+	c, err := p.jenkins()
 	if err != nil {
 		return err
 	}

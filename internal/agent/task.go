@@ -1257,7 +1257,7 @@ func (e *Engine) chatWithTools(ctx context.Context, s Settings, messages []chatM
 	if err := validateEndpoint(s.Endpoint); err != nil {
 		return chatResult{}, err
 	}
-	token, err := e.modelToken(ctx, s.ModelID, s.Endpoint)
+	token, err := e.modelToken(s.ModelID, s.Endpoint)
 	if err != nil {
 		return chatResult{}, err
 	}

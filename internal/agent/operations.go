@@ -44,21 +44,21 @@ type Environment struct {
 }
 
 // CIConfig 选择流水线平台并保存连接参数。Provider 为空时按 GitHub Actions 处理，
-// 以兼容旧的项目绑定；Jenkins 的凭据值仍只保存在钥匙串中。
+// 以兼容旧的项目绑定；Jenkins 的 API Token 只保存在本地凭据文件里。
 type CIConfig struct {
 	Provider      string
 	Workflow, Ref string
 	URL, Job      string
-	User, Key     string
+	User, Token   string
 	BranchParam   string
 	Multibranch   bool
 }
 type Platform struct {
-	Repository, GitHubKey, Prometheus, Loki, TelemetryKey string
-	CI                                                    CIConfig
-	Kubeconfig, KubeContext                               string
-	Connections                                           []Connection
-	Environments                                          []Environment
+	Repository, GitHubToken, Prometheus, Loki, TelemetryToken string
+	CI                                                        CIConfig
+	Kubeconfig, KubeContext                                   string
+	Connections                                               []Connection
+	Environments                                              []Environment
 }
 type Run struct {
 	Path       string `json:"path"`
@@ -91,12 +91,72 @@ var workflowName = regexp.MustCompile(`^[\w-]+\.ya?ml$`)
 var shaDigest = regexp.MustCompile(`^sha256:[a-f0-9]{64}$`)
 var labelValue = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,120}$`)
 
+// Platform 读取项目平台配置并回填凭据。凭据保存在 config/tokens.json，
+// 不会进入 SQLite、发布记录或模型上下文。
 func (e *Engine) Platform(project string) (Platform, error) {
 	p, err := get[Platform](e, "platform", project)
 	if err == sql.ErrNoRows {
 		return Platform{}, nil
 	}
-	return p, err
+	if err != nil {
+		return p, err
+	}
+	tokens, err := e.readTokens()
+	if err != nil {
+		return p, err
+	}
+	p.fillTokens(project, tokens)
+	return p, nil
+}
+
+// fillTokens 把凭据文件里的值回填到平台配置。
+func (p *Platform) fillTokens(project string, tokens map[string]string) {
+	p.GitHubToken = tokens[projectTokenKey(project, "github")]
+	p.CI.Token = tokens[projectTokenKey(project, "ci")]
+	p.TelemetryToken = tokens[projectTokenKey(project, "telemetry")]
+	for i := range p.Connections {
+		p.Connections[i].Token = tokens[connectionTokenKey(project, p.Connections[i].ID)]
+	}
+}
+
+// clearTokens 清空平台配置里的凭据。连接切片先复制一份，避免把调用方持有的凭据一并清掉。
+func (p *Platform) clearTokens() {
+	p.GitHubToken, p.CI.Token, p.TelemetryToken = "", "", ""
+	p.Connections = append([]Connection(nil), p.Connections...)
+	for i := range p.Connections {
+		p.Connections[i].Token = ""
+	}
+}
+
+// policyHash 只覆盖发布相关配置，不含凭据：轮换 Token 不会让待审批的发布失效。
+func (p Platform) policyHash() string {
+	p.clearTokens()
+	return hashValue(p)
+}
+
+// savePlatform 把平台配置写入 SQLite，凭据单独写进凭据文件。
+func (e *Engine) savePlatform(project string, p Platform) error {
+	for _, v := range []string{p.GitHubToken, p.CI.Token, p.TelemetryToken} {
+		if err := validSecret(v); err != nil {
+			return err
+		}
+	}
+	values := map[string]string{
+		projectTokenKey(project, "github"):    p.GitHubToken,
+		projectTokenKey(project, "ci"):        p.CI.Token,
+		projectTokenKey(project, "telemetry"): p.TelemetryToken,
+	}
+	for _, c := range p.Connections {
+		if err := validSecret(c.Token); err != nil {
+			return err
+		}
+		values[connectionTokenKey(project, c.ID)] = c.Token
+	}
+	p.clearTokens()
+	if err := put(e.db, "platform", project, p); err != nil {
+		return err
+	}
+	return e.replaceTokens("project:"+project+":", values)
 }
 func SuggestedPlatform(path string) (Platform, error) {
 	f := filepath.Join(path, ".devops-agent.yaml")
@@ -127,8 +187,10 @@ func (e *Engine) SavePlatform(project string, p Platform) error {
 		return errors.New("构建工作流文件名无效，例如 build.yml")
 	}
 	p.CI.User = strings.TrimSpace(p.CI.User)
-	p.CI.Key = strings.TrimSpace(p.CI.Key)
+	p.CI.Token = strings.TrimSpace(p.CI.Token)
 	p.CI.BranchParam = strings.TrimSpace(p.CI.BranchParam)
+	p.GitHubToken = strings.TrimSpace(p.GitHubToken)
+	p.TelemetryToken = strings.TrimSpace(p.TelemetryToken)
 	switch p.CI.Provider {
 	case "":
 		// 旧配置可能只填了 Jenkins 地址/作业而未写 provider。
@@ -146,7 +208,7 @@ func (e *Engine) SavePlatform(project string, p Platform) error {
 	}
 	if p.CI.Provider == "jenkins" {
 		// Jenkins 的构建与发布判定不依赖 GitHub，忽略残留的仓库与 Token 引用。
-		p.Repository, p.GitHubKey = "", ""
+		p.Repository, p.GitHubToken = "", ""
 		if p.CI.URL == "" {
 			return errors.New("请填写 Jenkins 地址")
 		}
@@ -164,6 +226,10 @@ func (e *Engine) SavePlatform(project string, p Platform) error {
 			case "operation_id", "environment", "expected_digest", "target_digest", "operation":
 				return errors.New("Jenkins 分支参数名与发布参数冲突")
 			}
+		}
+		// Jenkins 核心只在 Basic 认证里校验 API Token，必须先按用户名取用户再比对 Token。
+		if p.CI.Token != "" && p.CI.User == "" {
+			return errors.New("填写 API Token 时必须填写 Jenkins 用户名")
 		}
 		if len([]rune(p.CI.User)) > 200 {
 			return errors.New("Jenkins 用户名过长")
@@ -258,7 +324,7 @@ func (e *Engine) SavePlatform(project string, p Platform) error {
 	if err := validateObservability(p); err != nil {
 		return err
 	}
-	return put(e.db, "platform", project, p)
+	return e.savePlatform(project, p)
 }
 func (p Platform) ciProvider() string {
 	if p.CI.Provider == "jenkins" || (p.CI.Provider == "" && (p.CI.URL != "" || p.CI.Job != "")) {
@@ -273,13 +339,6 @@ func (p Platform) environment(name string) (Environment, error) {
 		}
 	}
 	return Environment{}, errors.New("环境未登记")
-}
-func request(ctx context.Context, method, endpoint, ref string, input, output any) error {
-	secret, err := key(ctx, ref)
-	if err != nil {
-		return err
-	}
-	return requestWithToken(ctx, method, endpoint, secret, input, output)
 }
 func requestWithToken(ctx context.Context, method, endpoint, secret string, input, output any) error {
 	var body io.Reader
@@ -316,7 +375,7 @@ func (p Platform) github(ctx context.Context, method, path string, body, out any
 	if !repoName.MatchString(p.Repository) {
 		return errors.New("请先登记 GitHub 仓库")
 	}
-	return request(ctx, method, "https://api.github.com/repos/"+p.Repository+path, p.GitHubKey, body, out)
+	return requestWithToken(ctx, method, "https://api.github.com/repos/"+p.Repository+path, p.GitHubToken, body, out)
 }
 func parseRun(repo, input string) (int64, error) {
 	if strings.HasPrefix(input, "https://") {
@@ -424,7 +483,7 @@ func (p Platform) metric(ctx context.Context, query string, at time.Time) (map[s
 		}
 	}
 	params := url.Values{"query": {query}, "time": {strconv.FormatInt(at.Unix(), 10)}}
-	err := request(ctx, "GET", strings.TrimRight(p.Prometheus, "/")+"/api/v1/query?"+params.Encode(), p.TelemetryKey, nil, &res)
+	err := requestWithToken(ctx, "GET", strings.TrimRight(p.Prometheus, "/")+"/api/v1/query?"+params.Encode(), p.TelemetryToken, nil, &res)
 	if err != nil {
 		return nil, "", err
 	}
@@ -472,7 +531,7 @@ func (p Platform) observe(ctx context.Context, env Environment, at time.Time, wi
 	if withLogs && p.Loki != "" {
 		params := url.Values{"query": {fmt.Sprintf(`{service=%q,environment=%q}`, env.Service, env.Name)}, "start": {strconv.FormatInt(at.Add(-time.Duration(env.WindowMinutes)*time.Minute).UnixNano(), 10)}, "end": {strconv.FormatInt(at.UnixNano(), 10)}, "limit": {"30"}}
 		var logs json.RawMessage
-		err := request(ctx, "GET", strings.TrimRight(p.Loki, "/")+"/loki/api/v1/query_range?"+params.Encode(), p.TelemetryKey, nil, &logs)
+		err := requestWithToken(ctx, "GET", strings.TrimRight(p.Loki, "/")+"/loki/api/v1/query_range?"+params.Encode(), p.TelemetryToken, nil, &logs)
 		if err != nil {
 			o.Issues = append(o.Issues, err.Error())
 		} else {
