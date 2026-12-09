@@ -6,7 +6,7 @@ const tick=()=>new Promise(r=>setTimeout(r,0));
 
 test('actual page loaders, send and deployment preview discard old project work',async()=>{
  const nodes=new Map<string,any>();
- const node=(id:string)=>{if(!nodes.has(id))nodes.set(id,{innerHTML:'',value:'',style:{},hidden:false,open:false,scrollHeight:100,scrollTop:0,clientHeight:100,classList:{add(){},remove(){},toggle(){}},addEventListener(){},setAttribute(){},focus(){},dispatchEvent(){},showModal(){this.open=true},close(){this.open=false}});return nodes.get(id)};
+ const node=(id:string)=>{if(!nodes.has(id))nodes.set(id,{innerHTML:'',value:'',style:{},hidden:false,open:false,scrollHeight:100,scrollTop:0,clientHeight:100,dataset:{},classList:{add(){},remove(){},toggle(){}},addEventListener(){},setAttribute(){},querySelectorAll:()=>[],focus(){},dispatchEvent(){},showModal(){this.open=true},close(){this.open=false}});return nodes.get(id)};
  const document={getElementById:(id:string)=>id==='goal'&&!node('view').innerHTML.includes('id="goal"')?null:node(id),querySelectorAll:()=>[],querySelector:()=>null,addEventListener(){}};
  let slowTasks:ReturnType<typeof deferred<any>>|null=null,slowPlatform:ReturnType<typeof deferred<any>>|null=null;
  const created=deferred<string>(),createRequests:any[]=[];

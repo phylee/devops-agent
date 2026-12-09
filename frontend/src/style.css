@@ -127,3 +127,12 @@ button,input,textarea,select{transition:border-color .15s,background .15s,box-sh
 .card{box-shadow:0 2px 8px #18382b05}.environmentGrid .card{border-top:3px solid #8db49a}.heading .subtitle{max-width:660px;line-height:1.6;margin-top:6px}dialog.wide{width:min(1000px,94vw)}
 @media(max-width:1050px){.buildGrid,.environmentGrid{grid-template-columns:1fr}.buildRun{flex-wrap:wrap}.buildRun>.actions{flex-basis:100%}main{padding:24px}.chatPage{height:calc(100vh - 48px)}}
 @media(prefers-reduced-motion:reduce){*{animation:none!important;scroll-behavior:auto!important;transition:none!important}}
+/* 页内下拉：按钮展开列表，列表不依赖系统弹层。 */
+.picker{position:relative}
+.pickerButton{width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;text-align:left;font:inherit;color:inherit;background:#fff;border:1px solid #cbd7ce;border-radius:6px;padding:9px}
+.pickerButton::after{content:'▾';color:#617269;flex:none}
+.pickerList{position:absolute;z-index:5;left:0;right:0;top:calc(100% + 4px);max-height:240px;overflow:auto;background:#fff;border:1px solid #cbd7ce;border-radius:8px;box-shadow:0 6px 18px #18382b1f;padding:4px;display:grid;gap:2px}
+.pickerList[hidden]{display:none}
+.pickerOption{text-align:left;border:0;background:transparent;border-radius:5px;padding:7px 9px}
+.pickerOption:hover,.pickerOption:focus-visible{background:#eef4ee}
+.pickerOption[aria-selected=true]{background:#e7f1e7;color:#315940;font-weight:600}
