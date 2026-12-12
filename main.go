@@ -142,3 +142,8 @@ func (a *App) ArchiveTask(p, id string, archived bool) error {
 	return a.core.ArchiveTask(p, id, archived)
 }
 func (a *App) DeleteTask(p, id string) error { return a.core.DeleteTask(p, id) }
+
+func (a *App) Pipeline(p string) (agent.PipelineConfig, error)     { return a.core.Pipeline(p) }
+func (a *App) SavePipeline(p string, c agent.PipelineConfig) error { return a.core.SavePipeline(p, c) }
+func (a *App) TriggerPipeline(p, branch string) error              { return a.core.TriggerPipeline(p, branch) }
+func (a *App) PipelineHistory(p string) ([]map[string]any, error)  { return a.core.PipelineHistory(p) }

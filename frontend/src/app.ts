@@ -80,7 +80,7 @@ async function resolveRepos(){repos=storedRepos().map(path=>({path}));await Prom
 function renderRepos(){
  el('projectList').innerHTML=repos.map((r,i)=>{
   const on=r.path===active,open=expanded.has(r.path);
-  const nav='<nav class="subnav"><button data-proj="'+i+'" data-page="tasks">▤　任务工作台</button><button data-proj="'+i+'" data-page="build">⚒　构建</button><button data-proj="'+i+'" data-page="deploy">⇪　部署</button><button data-proj="'+i+'" data-page="ops">◎　运维</button><button data-proj="'+i+'" data-page="skills">◇　Skills</button><button data-proj="'+i+'" data-page="servers">⌘　MCP Servers</button></nav>';
+  const nav='<nav class="subnav"><button data-proj="'+i+'" data-page="tasks">▤　任务工作台</button><button data-proj="'+i+'" data-page="build">⚒　构建</button><button data-proj="'+i+'" data-page="deploy">⇪　部署</button><button data-proj="'+i+'" data-page="pipeline">▷　流水线</button><button data-proj="'+i+'" data-page="ops">◎　运维</button><button data-proj="'+i+'" data-page="skills">◇　Skills</button><button data-proj="'+i+'" data-page="servers">⌘　MCP Servers</button></nav>';
   return '<div class="repo'+(on?' active':'')+(open?' open':'')+'"><div class="repoHead"><button class="caret" data-toggle="'+i+'" aria-expanded="'+open+'" aria-label="'+(open?'收起':'展开')+'" title="'+(open?'收起':'展开')+'">'+(open?'▾':'▸')+'</button><button class="project" data-proj="'+i+'" title="'+esc(r.path)+'">'+(r.project?'⌂　'+esc(r.path.split('/').pop()):'⚠　'+esc(r.path.split('/').pop()))+'</button><button class="remove" data-remove="'+i+'" title="从列表移除" aria-label="从列表移除">×</button></div>'+(open?nav:'')+'</div>'
  }).join('')
 }
@@ -107,10 +107,10 @@ async function removeProject(i:number){const r=repos[i];if(!r)return;repos.splic
 async function done(){dialogEpoch++;dialog().close();await render()}
 async function render(){viewEpoch++;if(!dialog().open)actions.clear();const view=el('view');view.innerHTML='<p>正在读取…</p>';
  renderRepos();document.querySelectorAll('[data-page]').forEach(n=>{const node=n as HTMLElement;const owner=node.dataset.proj;const ownerActive=owner===undefined||repos[Number(owner)]?.path===active;node.classList.toggle('active',node.dataset.page===page&&ownerActive)});
- const needsProject:Record<string,string>={tasks:'任务工作台',build:'构建',deploy:'部署',ops:'运维'};
+ const needsProject:Record<string,string>={tasks:'任务工作台',build:'构建',deploy:'部署',pipeline:'流水线',ops:'运维'};
  if(!project&&needsProject[page]){const hint=page==='tasks'?'选择项目后，可与 Agent 连续对话并直接修改本地文件。':'选择项目后可使用构建、部署和运维功能。';view.innerHTML=header(needsProject[page])+empty('尚未选择项目目录',hint,button('添加项目',pick,'primary'));return}
  if(page==='tasks'){await tasksPage();return}
- if(page==='build'){await buildPage();return}if(page==='deploy'){await deployPage();return}if(page==='ops'){await opsPage();return}if(page==='settings'){await settings();return}if(page==='skills'){await skillPage();return}if(page==='servers'){await serverPage();return}
+ if(page==='build'){await buildPage();return}if(page==='deploy'){await deployPage();return}if(page==='pipeline'){await pipelinePage();return}if(page==='ops'){await opsPage();return}if(page==='settings'){await settings();return}if(page==='skills'){await skillPage();return}if(page==='servers'){await serverPage();return}
 }
 async function settings(){
  const models=await api().Models(),s=await api().Settings();
@@ -369,6 +369,43 @@ function releaseCard(r:any){
  ...(r.Resources||[]).map((x:any)=>x.Resource+' · '+x.State+(x.Problem?' · '+x.Problem:''))
  ].filter(Boolean);
  return '<div class="card"><div class="row"><h3>'+esc(r.Environment)+' · '+esc(r.Kind)+'</h3><span class="pill">'+esc(r.State)+'</span></div>'+pre(lines.join('\n'))+button(r.State==='待授权'?'查看审批':'核对集群状态',async()=>{if(r.State==='待授权'){releaseApproval(r);return}const result=await api().VerifyRelease(r.ID);await render();modal('核对结果',pre(JSON.stringify(result,null,2)))} )+'</div>'
+}
+async function pipelinePage(){
+ const path=project.Path,c=await api().Pipeline(path);
+ const configure=()=>modal('流水线连接',
+  field('触发流水线接口（POST）','pipelineTrigger',c.TriggerURL||'')+
+  field('流水线历史列表接口（GET）','pipelineHistoryURL',c.HistoryURL||'')+
+  secret('Bearer Token（可选，两个接口共用）','pipelineToken',c.Token||'')+
+  '<small>远程接口使用 HTTPS。历史接口需返回 JSON 数组，或放在 data、items、list 字段中。</small><div class="actions">'+
+  button('保存连接',async()=>{
+   await api().SavePipeline(path,{TriggerURL:val('pipelineTrigger'),HistoryURL:val('pipelineHistoryURL'),Token:val('pipelineToken')});
+   await done()
+  },'primary')+'</div>');
+ const trigger=()=>{
+  let busy=false;
+  modal('触发流水线',field('分支名（可选，留空使用服务端默认值）','pipelineBranch','')+
+   button('确认触发',async()=>{
+    if(busy)return;
+    busy=true;
+    try{await api().TriggerPipeline(path,val('pipelineBranch').trim())}
+    catch(e){busy=false;throw e}
+    el("notice").textContent="流水线请求已受理";el("notice").hidden=false;
+    await done()
+   },'primary'))
+ };
+ const ready=c.TriggerURL&&c.HistoryURL;
+ el('view').innerHTML=header('流水线',button('流水线连接',configure)+(ready?button('触发流水线',trigger,'primary'):''))+
+  (ready?'<div class="row"><h2>流水线历史</h2>'+button('刷新',render)+'</div><div class="card" id="pipelineRuns">正在读取…</div>':empty('尚未配置流水线','填写触发接口和历史列表接口后即可使用。',button('配置连接',configure,'primary')));
+ if(!ready)return;
+ try{
+  const rows=await api().PipelineHistory(path);
+  el('pipelineRuns').innerHTML=rows.map((r:any,i:number)=>{
+   r=r||{};
+   const title=r.name||r.title||r.display_name||'流水线';
+   const meta=[r.branch||r.ref,r.created_at||r.createdAt||r.start_time].filter(Boolean).map(esc).join(' · ');
+   return '<details><summary>'+esc(title)+' #'+esc(r.id??r.number??i+1)+'　'+esc(r.status||r.state||r.result||'')+'　'+meta+'</summary>'+pre(JSON.stringify(r,null,2))+'</details>'
+  }).join('')||'<p>暂无流水线记录</p>'
+ }catch(e){if(e instanceof StaleViewError)return;el('pipelineRuns').innerHTML='<p class="danger">'+esc(e)+'</p>'}
 }
 async function deployPage(){const projectPath=project?.Path;
  const p=await api().Platform(projectPath);const releases=await api().Releases(projectPath);

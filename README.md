@@ -87,3 +87,10 @@ go test -race ./...
 ```
 
 测试全部在本机完成：端到端用例使用临时 Git 仓库和模拟模型服务，覆盖直接写入本地文件、连续会话上下文、敏感路径拒绝与凭据隔离；MCP 通过本地 stdio 和回环 HTTP 服务验收；K8s 发布使用模拟 kube-apiserver，验证镜像更新、清单 apply、过期审批、回退以及预览后的集群变化保护。
+
+### 自定义流水线
+
+项目侧栏“部署”下方的“流水线”按项目独立保存一组接口。点击“流水线连接”填写两个完整 URL，可选填两个接口共用的 Bearer Token。地址和 Token 保存在应用工作空间的私有配置文件 `config/pipeline-*.json`（0600）。远程地址要求 HTTPS，本机回环地址可使用 HTTP。
+
+- 触发接口接收 POST JSON，例如 `{"branch":"feature/demo"}`，分支留空时发送 `{}`。HTTP 2xx 表示请求已受理。
+- 历史接口接收 GET，按返回顺序展示。可直接返回 `[{"id":42,"name":"发布","branch":"main","status":"running","created_at":"2026-12-12T10:00:00Z"}]`，也可用 data、items、list、runs 或 records 包装数组。响应上限 2 MiB。
