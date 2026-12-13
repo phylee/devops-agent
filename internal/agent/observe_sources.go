@@ -66,8 +66,8 @@ func doJSON(ctx context.Context, method, endpoint string, headers map[string]str
 	}
 	defer res.Body.Close()
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		snippet, _ := io.ReadAll(io.LimitReader(res.Body, 512))
-		return fmt.Errorf("%s %s 返回 HTTP %d: %s", method, req.URL.Path, res.StatusCode, redact(strings.TrimSpace(string(snippet))))
+		// Proxies can echo credentials and request headers in error pages.
+		return fmt.Errorf("%s %s 返回 HTTP %d", method, req.URL.Path, res.StatusCode)
 	}
 	if out == nil {
 		_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 1<<20))
@@ -76,30 +76,13 @@ func doJSON(ctx context.Context, method, endpoint string, headers map[string]str
 	return json.NewDecoder(io.LimitReader(res.Body, 8<<20)).Decode(out)
 }
 
-func doStatus(ctx context.Context, method, endpoint string, headers map[string]string) error {
-	req, err := http.NewRequestWithContext(ctx, method, endpoint, nil)
-	if err != nil {
-		return err
-	}
-	for k, v := range headers {
-		req.Header.Set(k, v)
-	}
-	res, err := (&http.Client{Timeout: 20 * time.Second, CheckRedirect: noRedirect}).Do(req)
-	if err != nil {
-		return err
-	}
-	defer res.Body.Close()
-	_, _ = io.Copy(io.Discard, io.LimitReader(res.Body, 1<<20))
-	if res.StatusCode < 200 || res.StatusCode >= 300 {
-		return fmt.Errorf("%s %s 返回 HTTP %d", method, req.URL.Path, res.StatusCode)
-	}
-	return nil
-}
-
 // authHeaders 按连接类型拼出认证头。Token 为空时不带认证头。
 func (c Connection) authHeaders() map[string]string {
 	secret := c.Token
 	h := map[string]string{}
+	if c.Kind == "loki" && c.Tenant != "" {
+		h["X-Scope-OrgID"] = c.Tenant
+	}
 	if c.Grafana != nil && c.Grafana.OrgID > 0 {
 		h["X-Grafana-Org-Id"] = strconv.Itoa(c.Grafana.OrgID)
 	}
@@ -178,7 +161,8 @@ func (c Connection) Test(ctx context.Context) error {
 		}
 		return nil
 	case "loki":
-		return doStatus(ctx, http.MethodGet, base+"/ready", headers)
+		_, err := labelList(ctx, base+"/loki/api/v1/labels", headers)
+		return err
 	default:
 		return fmt.Errorf("不支持的数据源类型 %s", c.Kind)
 	}

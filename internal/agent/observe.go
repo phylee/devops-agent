@@ -16,6 +16,7 @@ import (
 type Connection struct {
 	ID, Name, Kind string // grafana | elasticsearch | prometheus | loki
 	URL, Token     string
+	Tenant         string `json:",omitempty" yaml:"-"`
 	Grafana        *GrafanaOptions
 	Elastic        *ElasticOptions
 }
@@ -123,6 +124,7 @@ type Incident struct {
 	Timeline                          []ChangeEvent
 	NextChecks                        []string
 	RelatedReleases                   []string
+	Question, Analysis                string `json:",omitempty"`
 }
 
 func effectiveConnections(p Platform) []Connection {
@@ -239,6 +241,9 @@ func normalizeConnection(c *Connection) error {
 	c.Kind = strings.ToLower(strings.TrimSpace(c.Kind))
 	c.URL = strings.TrimSpace(c.URL)
 	c.Token = strings.TrimSpace(c.Token)
+	if c.Tenant != "" && (c.Kind != "loki" || !labelValue.MatchString(c.Tenant) || c.Tenant == "." || c.Tenant == "..") {
+		return errors.New("Loki 租户 ID 无效")
+	}
 	if c.ID == "" {
 		c.ID = slug(c.Name)
 	}
@@ -554,7 +559,7 @@ func (e *Engine) Investigate(project, name string) (Incident, error) {
 	}
 	checks := effectiveChecks(p, env)
 	if len(checks) == 0 {
-		return Incident{}, errors.New("该环境未配置检查项，请先在观测配置中添加")
+		return Incident{}, errors.New("该环境未配置检查项，请先在排查规则中添加")
 	}
 	conns := map[string]Connection{}
 	for _, c := range effectiveConnections(p) {
@@ -565,6 +570,10 @@ func (e *Engine) Investigate(project, name string) (Incident, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
+	return e.collectIncident(ctx, project, env, checks, conns, false, "")
+}
+
+func (e *Engine) collectIncident(ctx context.Context, project string, env Environment, checks []Check, conns map[string]Connection, quick bool, question string) (Incident, error) {
 	at := time.Now().UTC()
 	window := time.Duration(env.WindowMinutes) * time.Minute
 
@@ -624,7 +633,18 @@ func (e *Engine) Investigate(project, name string) (Incident, error) {
 				ev.Preview = logPreview(ev.lines)
 			}
 		}
+		if quick {
+			if base := out[i].base; base != nil && base.Status == "ok" {
+				ev.Baseline = base.Value
+			}
+			if ev.Status == "error" {
+				ev.Issues = []string{"查询未成功，请核对数据源权限、标签和字段映射"}
+			}
+		}
 		evs = append(evs, ev)
+		if quick && out[i].base != nil && out[i].base.Status == "error" {
+			out[i].base.Issues = []string{"基线查询失败"}
+		}
 		if out[i].base != nil {
 			bases[checks[i].ID] = *out[i].base
 		}
@@ -645,7 +665,25 @@ func (e *Engine) Investigate(project, name string) (Incident, error) {
 		WindowMinutes: env.WindowMinutes, Verdict: verdict,
 		Findings: findings, Evidence: evs, NextChecks: nextChecks(checks, evs, bases, degraded, missing, recovered),
 	}
+	if quick {
+		incident.Question = question
+		// Exploratory queries cannot establish a clean bill of health.
+		if !degraded {
+			incident.Verdict = "unknown"
+			incident.NextChecks = append(incident.NextChecks, "临时查询仅用于取证，不能替代健康检查。")
+		}
+		conns = nil // Only local deployment records belong in this scoped timeline.
+	}
 	incident.Summary = incidentSummary(incident)
+	if quick && incident.Verdict == "unknown" {
+		n := 0
+		for _, ev := range evs {
+			if ev.Status == "ok" {
+				n++
+			}
+		}
+		incident.Summary = fmt.Sprintf("%s · %s，%d/%d 项取得样本，未配置完整健康判定规则", env.Name, env.Service, n, len(evs))
+	}
 	incident.Timeline = e.changeEvents(ctx, project, env, conns, at.Add(-6*time.Hour), at)
 	incident.RelatedReleases = relatedReleases(e, project, env, evs)
 	if incident.Timeline == nil {
@@ -708,6 +746,14 @@ func runEvidence(ctx context.Context, conn Connection, env Environment, check Ch
 			ev.Issues = []string{err.Error()}
 			return ev
 		}
+		for i := range res.Lines {
+			line := &res.Lines[i]
+			line.Line = redact(line.Line)
+			if conn.Token != "" {
+				line.Line = strings.ReplaceAll(line.Line, conn.Token, "[REDACTED]")
+			}
+			line.Level = redact(line.Level)
+		}
 		ev.lines = res.Lines
 		ev.Samples = res.Total
 		ev.Value = strconv.Itoa(res.Total)
@@ -756,7 +802,7 @@ func (e *Engine) changeEvents(ctx context.Context, project string, env Environme
 		}
 		out = append(out, ChangeEvent{
 			At: t.UTC().Format(time.RFC3339), Kind: "release",
-			Title: r.Kind + " " + r.State,
+			Title: r.Kind + " " + r.State + releaseOrigin(r),
 			Ref:   nonEmpty(r.Digest, r.Image), URL: r.RunURL, Source: "local",
 		})
 	}
@@ -777,6 +823,12 @@ func (e *Engine) changeEvents(ctx context.Context, project string, env Environme
 	return out
 }
 
+func releaseOrigin(r Release) string {
+	if r.SourceRun == "" {
+		return ""
+	}
+	return " · 来源构建 " + redact(r.SourceRun)
+}
 func buildFindings(env Environment, checks []Check, evs []Evidence, bases map[string]Evidence) ([]Finding, bool, bool, bool) {
 	byCheck := map[string]Evidence{}
 	for _, ev := range evs {
