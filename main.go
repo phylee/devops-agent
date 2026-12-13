@@ -81,14 +81,31 @@ func main() {
 	}
 }
 
-func (a *App) Platform(p string) (agent.Platform, error)          { return a.core.Platform(p) }
-func (a *App) SuggestedPlatform(p string) (agent.Platform, error) { return agent.SuggestedPlatform(p) }
-func (a *App) SavePlatform(p string, c agent.Platform) error      { return a.core.SavePlatform(p, c) }
+func (a *App) Platform(p string) (agent.Platform, error)            { return a.core.Platform(p) }
+func (a *App) SuggestedPlatform(p string) (agent.Platform, error)   { return agent.SuggestedPlatform(p) }
+func (a *App) TestCI(in agent.CIDraft) (string, error)              { return agent.TestCI(in) }
+func (a *App) TestPipeline(in agent.PipelineConfig) (string, error) { return agent.TestPipeline(in) }
+func (a *App) SaveCI(p string, c agent.CIDraft) error               { return a.core.SaveCI(p, c) }
+func (a *App) SaveDeployment(p, revision, old string, env agent.Environment) error {
+	return a.core.SaveDeployment(p, revision, old, env)
+}
 func (a *App) Observability(p string) (agent.ObservabilityView, error) {
 	return a.core.Observability(p)
 }
 func (a *App) SaveObservability(p string, in agent.ObservabilityInput) error {
-	return a.core.SaveObservability(p, in)
+	return a.core.SaveObservationDraft(p, in)
+}
+func (a *App) DiscoverObservation(c agent.Connection) (agent.ObservationDiscovery, error) {
+	return a.core.DiscoverObservation(c)
+}
+func (a *App) SuggestScope(question string) (agent.InvestigationScope, error) {
+	return a.core.SuggestScope(question)
+}
+func (a *App) QuickInvestigate(p string, r agent.QuickRequest) (agent.Incident, error) {
+	return a.core.QuickInvestigate(p, r)
+}
+func (a *App) AnalyzeIncident(p, id string) (agent.Incident, error) {
+	return a.core.AnalyzeIncident(p, id)
 }
 func (a *App) TestConnection(p, id string) error { return a.core.TestConnection(p, id) }
 func (a *App) TestConnectionConfig(c agent.Connection) error {
@@ -103,7 +120,7 @@ func (a *App) PrepareRelease(p, env, kind, run, digest string) (agent.Release, e
 }
 func (a *App) ApproveRelease(id string) error                    { return a.core.ApproveRelease(id) }
 func (a *App) VerifyRelease(id string) (agent.Release, error)    { return a.core.VerifyRelease(id) }
-func (a *App) Releases(p string) ([]agent.Release, error)        { return a.core.Releases(p) }
+func (a *App) Releases(p string) ([]agent.ReleaseSummary, error) { return a.core.ReleaseSummaries(p) }
 func (a *App) TestKube(p string) (agent.KubeInfo, error)         { return a.core.TestKube(p) }
 func (a *App) TestKubeEnv(p, env string) (agent.KubeInfo, error) { return a.core.TestKubeEnv(p, env) }
 func (a *App) TestKubeConfig(cfg, ctx string) (agent.KubeInfo, error) {
@@ -119,8 +136,8 @@ func (a *App) SaveModel(m agent.Model, apiKey string, clear bool) (agent.Model, 
 	return a.core.SaveModel(m, apiKey, clear)
 }
 func (a *App) ModelKey(id string) (string, error) { return a.core.ModelKey(id) }
-func (a *App) ModelList(endpoint, modelID, apiKey string) ([]string, error) {
-	return a.core.ModelList(endpoint, modelID, apiKey)
+func (a *App) ModelList(endpoint, modelID, apiKey string, network agent.ProviderNetwork) ([]string, error) {
+	return a.core.FetchModels(endpoint, modelID, apiKey, network)
 }
 func (a *App) ActivateModel(id string) error { return a.core.ActivateModel(id) }
 func (a *App) RemoveModel(id string) error   { return a.core.RemoveModel(id) }
@@ -128,11 +145,29 @@ func (a *App) RemoveModel(id string) error   { return a.core.RemoveModel(id) }
 func (a *App) TriggerBuild(p, ref string, inputs map[string]string) (string, error) {
 	return a.core.TriggerBuild(p, ref, inputs)
 }
+func (a *App) JenkinsQueue(project string, queueID int64, branch string, number int64) (agent.JenkinsQueueItem, error) {
+	return a.core.JenkinsQueue(project, queueID, branch, number)
+}
 func (a *App) BuildRuns(p string) ([]agent.Run, error)           { return a.core.BuildRuns(p) }
 func (a *App) BuildLogs(p, run string) ([]agent.BuildLog, error) { return a.core.BuildLogs(p, run) }
 
 func (a *App) TaskSummaries(p string, archived bool, offset int) (agent.TaskPage, error) {
 	return a.core.TaskSummaries(p, archived, offset)
+}
+func (a *App) FileDiff(p, id string, turn int, path string) (agent.FileDiff, error) {
+	return a.core.FileDiff(p, id, turn, path)
+}
+func (a *App) UndoFiles(p, id string, turn int, path string) error {
+	return a.core.UndoFiles(p, id, turn, path)
+}
+func (a *App) ChatContext(p, id string, compact bool) (agent.HistoryContext, error) {
+	return a.core.ChatContext(p, id, compact)
+}
+func (a *App) Regenerate(p, id, model string, count int) error {
+	return a.core.Regenerate(p, id, model, count)
+}
+func (a *App) TaskMessages(p, id string, before int) (agent.Task, error) {
+	return a.core.TaskMessages(p, id, before)
 }
 func (a *App) TaskView(p, id string) (agent.Task, error) { return a.core.TaskView(p, id) }
 func (a *App) MessageSteps(p, id string, index int) ([]agent.Step, error) {
@@ -147,3 +182,17 @@ func (a *App) Pipeline(p string) (agent.PipelineConfig, error)     { return a.co
 func (a *App) SavePipeline(p string, c agent.PipelineConfig) error { return a.core.SavePipeline(p, c) }
 func (a *App) TriggerPipeline(p, branch string) error              { return a.core.TriggerPipeline(p, branch) }
 func (a *App) PipelineHistory(p string) ([]map[string]any, error)  { return a.core.PipelineHistory(p) }
+
+func (a *App) SendWithModel(k, text, modelID string) error {
+	return a.core.SendWithModel(k, text, modelID)
+}
+func (a *App) ResumeWithModel(k, modelID string) error { return a.core.ResumeWithModel(k, modelID) }
+func (a *App) ImportModels(endpoint, source, key string, names []string, defaultName string) error {
+	return a.core.ImportModels(endpoint, source, key, names)
+}
+
+func (a *App) ModelProviders() ([]agent.ModelProvider, error) { return a.core.ModelProviders() }
+func (a *App) SaveProvider(source, endpoint, key string, names []string, defaultName, name string, network agent.ProviderNetwork) error {
+	return a.core.ConfigureProvider(source, endpoint, key, names, defaultName, name, network)
+}
+func (a *App) RemoveProvider(source string) error { return a.core.RemoveProvider(source) }
