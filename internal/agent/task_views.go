@@ -51,20 +51,39 @@ func (e *Engine) TaskSummaries(project string, archived bool, offset int) (TaskP
 // Only the selected conversation crosses the desktop bridge. Historical tool
 // output is fetched separately when the user expands a message.
 func (e *Engine) TaskView(project, id string) (Task, error) {
-	t, err := e.Task(id)
+	return e.TaskMessages(project, id, 0)
+}
+
+// before is the exclusive absolute message index. Zero selects the latest page.
+// Keep historical tool payloads inside SQLite even when paging backwards.
+func (e *Engine) TaskMessages(project, id string, before int) (Task, error) {
+	if before < 0 {
+		return Task{}, errors.New("消息位置无效")
+	}
+	var meta, page []byte
+	var end int
+	err := e.db.QueryRow(`WITH selected AS (
+ SELECT data,min(json_array_length(data,'$.Messages'),coalesce(nullif(?,0),json_array_length(data,'$.Messages'))) AS stop
+ FROM objects WHERE kind='task' AND id=? AND json_extract(data,'$.Project')=?)
+ SELECT json_object('Status',data->'Status','Updated',data->'Updated','Problem',data->'Problem',
+ 'BuildSource',data->'BuildSource','PendingUndone',data->'PendingUndone','History',data->'History','Skill',data->'Skill','ArchivedAt',data->'ArchivedAt','Config',data->'Config','LiveSteps',data->'LiveSteps'),
+ stop,(SELECT json_group_array(json_object('Text',m.value->'Text','Role',m.value->'Role','At',m.value->'At',
+ 'Recorded',m.value->'Recorded','Regenerated',m.value->'Regenerated','Undone',m.value->'Undone','Files',m.value->'Files','StepsCount',json_array_length(m.value,'$.Steps')) ORDER BY m.key)
+ FROM json_each(data,'$.Messages') m WHERE m.key>=stop-40 AND m.key<stop) FROM selected`, before, id, project).Scan(&meta, &end, &page)
 	if err != nil {
-		return t, err
+		return Task{}, err
 	}
-	if t.Project != project {
-		return Task{}, errors.New("会话不属于当前项目")
+	var t Task
+	if err = json.Unmarshal(meta, &t); err != nil {
+		return Task{}, err
 	}
-	t.IncidentContext = ""
-	t.ReadVersions = nil
-	for i := range t.Messages {
-		t.Messages[i].StepsCount = len(t.Messages[i].Steps)
-		t.Messages[i].Steps = nil
+	t.ID, t.Project = id, project
+	err = json.Unmarshal(page, &t.Messages)
+	t.MessageOffset = end - len(t.Messages)
+	if err == nil && before == 0 && len(t.Messages) > 0 && t.Messages[len(t.Messages)-1].Role == "user" {
+		t.PendingFiles, err = e.changePaths(id, end)
 	}
-	return t, nil
+	return t, err
 }
 func (e *Engine) MessageSteps(project, id string, index int) ([]Step, error) {
 	var data []byte

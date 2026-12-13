@@ -194,6 +194,7 @@ func (e *Engine) save(t *Task, msg string) error {
 		return err
 	}
 	defer tx.Rollback()
+	t.updateHistory(false)
 	t.Updated = now()
 	if err = put(tx, "task", t.ID, t); err != nil {
 		return err

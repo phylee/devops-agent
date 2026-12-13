@@ -83,6 +83,9 @@ func localVersion(root *os.Root, rel string) (string, error) {
 
 // Stage in the destination directory; failed writes never truncate the target.
 func atomicLocalWrite(dir *os.File, name string, perm os.FileMode, write func(*os.File) (int, error)) (int, error) {
+	return stageLocalWrite(dir, perm, write, func(tmp string) error { return unix.Renameat(int(dir.Fd()), tmp, int(dir.Fd()), name) })
+}
+func stageLocalWrite(dir *os.File, perm os.FileMode, write func(*os.File) (int, error), commit func(string) error) (int, error) {
 	tmp := ".devops-agent-write-" + id()
 	fd, err := unix.Openat(int(dir.Fd()), tmp, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0600)
 	if err != nil {
@@ -104,7 +107,7 @@ func atomicLocalWrite(dir *os.File, name string, perm os.FileMode, write func(*o
 	if err = f.Close(); err != nil {
 		return n, err
 	}
-	if err = unix.Renameat(int(dir.Fd()), tmp, int(dir.Fd()), name); err != nil {
+	if err = commit(tmp); err != nil {
 		return n, err
 	}
 	return n, nil

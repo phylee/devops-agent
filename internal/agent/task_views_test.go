@@ -178,3 +178,79 @@ func TestIncidentEvidenceBoundToTask(t *testing.T) {
 		t.Fatal("lost evidence on followup")
 	}
 }
+
+func TestMessagePageOffsets(t *testing.T) {
+	e := engine(t)
+	task := Task{ID: "long", Request: Request{Project: "p"}, Config: Settings{ModelID: "choice"}}
+	for i := 0; i < 95; i++ {
+		task.Messages = append(task.Messages, Message{Text: fmt.Sprint(i), Steps: []Step{{Output: fmt.Sprint(i)}}})
+	}
+	if err := put(e.db, "task", task.ID, task); err != nil {
+		t.Fatal(err)
+	}
+	end := 95
+	for _, start := range []int{55, 15, 0} {
+		before := end
+		if end == 95 {
+			before = 0
+		}
+		view, err := e.TaskMessages("p", "long", before)
+		if err != nil || view.Config.ModelID != "choice" || view.MessageOffset != start || len(view.Messages) != end-start {
+			t.Fatal(view, err)
+		}
+		for i, m := range view.Messages {
+			if m.Text != fmt.Sprint(start+i) || m.StepsCount != 1 || len(m.Steps) != 0 {
+				t.Fatal(i, m)
+			}
+		}
+		end = start
+	}
+}
+
+func TestBuildTaskEvidence(t *testing.T) {
+	e := engine(t)
+	p, err := Inspect(fixture(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	model := newFake(t, `{"reply":"done"}`)
+	if err = e.SaveModelSettings(Settings{Endpoint: model.server.URL, Model: "fixture"}, "", false); err != nil {
+		t.Fatal(err)
+	}
+	platform := Platform{CI: CIConfig{Provider: "jenkins", URL: "https://ci.example.com/jenkins", Job: "team/app"}}
+	if err = put(e.db, "platform", p.Path, platform); err != nil {
+		t.Fatal(err)
+	}
+	source := BuildSource{URL: "https://ci.example.com/jenkins/job/team/job/app/7/", Branch: "feature/login", SHA: "abcd"}
+	req := Request{Project: p.Path, Goal: "fix", BuildSource: &source, BuildEvidence: "compile failed token=private-key"}
+	id, err := e.Create(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.wg.Wait()
+	view, err := e.TaskView(p.Path, id)
+	if err != nil || view.BuildSource == nil || *view.BuildSource != source {
+		t.Fatalf("missing build source: %v", err)
+	}
+	for _, s := range []string{strings.Join(model.requests(), "\n"), view.Messages[0].Text} {
+		if !strings.Contains(s, "compile failed") || strings.Contains(s, "private-key") {
+			t.Fatal("missing or unredacted evidence")
+		}
+	}
+	source.URL = "https://ci.example.com/jenkins/job/team/job/other/7/"
+	if _, err = e.Create(req); err == nil {
+		t.Fatal("wrong job accepted")
+	}
+	platform.CI.Multibranch = true
+	if b := platform.jenkinsBranch(jenkinsBuild{}, jenkinsRef{JobName: "feature%2Flogin"}); b != "feature/login" {
+		t.Fatal(b)
+	}
+	source.URL = "https://ci.example.com/jenkins/job/team/job/app/job/feature%252Flogin/7/"
+	if err = platform.checkBuildSource(source); err != nil {
+		t.Fatal(err)
+	}
+	gh := Platform{Repository: "org/repo", CI: CIConfig{Provider: "github"}}
+	if gh.checkBuildSource(BuildSource{URL: "https://github.com/org/repo/actions/runs/42"}) != nil || gh.checkBuildSource(BuildSource{URL: "https://github.com/org/other/actions/runs/42"}) == nil {
+		t.Fatal("repository check")
+	}
+}

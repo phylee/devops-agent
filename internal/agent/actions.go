@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"sync"
 )
 
 func changedFiles(changed map[string]bool) []string {
@@ -25,27 +24,29 @@ func changedFiles(changed map[string]bool) []string {
 // 它同时负责记录界面上的执行步骤。
 func (e *Engine) applyAction(ctx context.Context, t *Task, root *os.Root, action agentAction, changed map[string]bool) string {
 	// Serialize only operations on the same file; model calls and other files remain concurrent.
-	path, mutation := action.Read, false
-	if action.Edit != nil {
+	var path string
+	mutation := false
+	switch {
+	case action.Tool != nil || action.Skill != "" || action.Tree != nil:
+	case action.Edit != nil:
 		path, mutation = action.Edit.Path, true
-	}
-	if action.Write != nil {
+	case action.Write != nil:
 		path, mutation = action.Write.Path, true
-	}
-	if action.Delete != "" {
+	case action.Search != "":
+	case action.Read != "":
+		path = action.Read
+	case action.List == "" && action.Delete != "":
 		path, mutation = action.Delete, true
+	}
+	if mutation && strings.TrimSpace(path) == "" {
+		return "路径无效"
 	}
 	if path != "" {
 		path = filepath.Clean(strings.TrimSpace(path))
 		if !safePath(path) {
 			return "路径无效或属于敏感文件"
 		}
-		lockKey := filepath.Join(t.Project, path)
-		if resolved, err := filepath.EvalSymlinks(lockKey); err == nil {
-			lockKey = resolved
-		}
-		v, _ := e.fileLocks.LoadOrStore(lockKey, &sync.Mutex{})
-		lock := v.(*sync.Mutex)
+		lockKey, lock := e.changeLock(t.Project, path)
 		lock.Lock()
 		defer lock.Unlock()
 		if mutation && t.ReadVersions[path] == "" {
@@ -144,7 +145,7 @@ func (e *Engine) applyAction(ctx context.Context, t *Task, root *os.Root, action
 		}
 	case action.Edit != nil:
 		rel := filepath.Clean(strings.TrimSpace(action.Edit.Path))
-		msg, err := editLocal(root, rel, action.Edit)
+		msg, err := e.recordChange(t, root, rel, action)
 		if err != nil {
 			observations += "\n编辑 " + rel + " 失败: " + redact(err.Error())
 			t.LiveSteps = append(t.LiveSteps, Step{Kind: "edit", Target: rel, Error: cutText(redact(err.Error()), 300)})
@@ -153,12 +154,13 @@ func (e *Engine) applyAction(ctx context.Context, t *Task, root *os.Root, action
 			changed[rel] = true
 			observations += "\n" + msg
 			input, _ := json.MarshalIndent(action.Edit, "", "  ")
-			t.LiveSteps = append(t.LiveSteps, Step{Kind: "edit", Target: rel, Input: cutText(string(input), stepOutputLimit), Output: msg})
+			t.LiveSteps = append(t.LiveSteps, Step{Kind: "edit", Target: rel, Input: cutText(redact(string(input)), stepOutputLimit), Output: msg})
 			e.save(t, "编辑文件 "+rel)
 		}
 	case action.Write != nil:
 		rel := filepath.Clean(strings.TrimSpace(action.Write.Path))
-		n, err := writeLocal(root, rel, action.Write.Content)
+		n := len(action.Write.Content)
+		_, err := e.recordChange(t, root, rel, action)
 		if err != nil {
 			observations += "\n写入 " + rel + " 失败: " + redact(err.Error())
 			t.LiveSteps = append(t.LiveSteps, Step{Kind: "write", Target: rel, Error: cutText(redact(err.Error()), 300)})
@@ -167,7 +169,7 @@ func (e *Engine) applyAction(ctx context.Context, t *Task, root *os.Root, action
 			changed[rel] = true
 			observations += fmt.Sprintf("\n已写入 %s（%d 字节）。", rel, n)
 			input, _ := json.MarshalIndent(map[string]string{"path": rel, "content": action.Write.Content}, "", "  ")
-			t.LiveSteps = append(t.LiveSteps, Step{Kind: "write", Target: rel, Detail: fmt.Sprintf("%d 字节", n), Input: cutText(string(input), stepOutputLimit), Output: fmt.Sprintf("已写入 %s（%d 字节）", rel, n)})
+			t.LiveSteps = append(t.LiveSteps, Step{Kind: "write", Target: rel, Detail: fmt.Sprintf("%d 字节", n), Input: cutText(redact(string(input)), stepOutputLimit), Output: fmt.Sprintf("已写入 %s（%d 字节）", rel, n)})
 			e.save(t, "写入文件 "+rel)
 		}
 	case action.Search != "":
@@ -211,7 +213,7 @@ func (e *Engine) applyAction(ctx context.Context, t *Task, root *os.Root, action
 		}
 	case action.Delete != "":
 		rel := filepath.Clean(strings.TrimSpace(action.Delete))
-		if err := deleteLocal(root, rel); err != nil {
+		if _, err := e.recordChange(t, root, rel, action); err != nil {
 			observations += "\n删除 " + rel + " 失败: " + redact(err.Error())
 			t.LiveSteps = append(t.LiveSteps, Step{Kind: "delete", Target: rel, Error: cutText(redact(err.Error()), 300)})
 			e.save(t, "删除文件失败 "+rel)
