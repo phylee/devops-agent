@@ -254,3 +254,15 @@ func TestJenkinsPlatformValidation(t *testing.T) {
 		})
 	}
 }
+
+func TestJenkinsSubsecondBuildDuration(t *testing.T) {
+	b := jenkinsBuild{Timestamp: 1700000000299, Duration: 148, Result: "SUCCESS"}
+	end, err := time.Parse(time.RFC3339Nano, b.finishedAt())
+	if err != nil || end.UnixMilli()-b.Timestamp != b.Duration {
+		t.Fatalf("finishedAt=%s, err=%v", b.finishedAt(), err)
+	}
+	b.Building = true
+	if b.finishedAt() != "" {
+		t.Fatal("running build has a finish time")
+	}
+}

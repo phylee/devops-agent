@@ -12,6 +12,41 @@ import (
 	"time"
 )
 
+// BuildSource is a navigation hint, never an authorization or proof of success.
+type BuildSource struct {
+	URL, Branch, SHA string
+}
+
+func (p Platform) checkBuildSource(s BuildSource) error {
+	invalid := errors.New("来源构建与项目 CI 不匹配，请检查连接或移除关联")
+	if len(s.URL) > 4096 || len(s.Branch) > 1024 || len(s.SHA) > 128 || strings.ContainsAny(s.Branch+s.SHA, "\r\n\x00") {
+		return invalid
+	}
+	if p.ciProvider() == "jenkins" {
+		c, ref, err := p.jenkinsRef(context.Background(), s.URL)
+		if err != nil || !validJobPath(p.CI.Job) {
+			return invalid
+		}
+		job := p.CI.Job
+		if p.CI.Multibranch {
+			child, ok := strings.CutPrefix(ref.JobPath, job+"/")
+			if !ok || child == "" || strings.Contains(child, "/") || child == "." || child == ".." {
+				return invalid
+			}
+			job = ref.JobPath
+		}
+		if strings.TrimSuffix(s.URL, "/") != strings.TrimSuffix(c.buildURL(c.jobURL(job), ref.Number), "/") {
+			return invalid
+		}
+		return nil
+	}
+	id, err := parseRun(p.Repository, s.URL)
+	if err != nil || p.Repository == "" || s.URL != fmt.Sprintf("https://github.com/%s/actions/runs/%d", p.Repository, id) {
+		return invalid
+	}
+	return nil
+}
+
 // TriggerBuild delegates execution to the saved CI platform; scripts stay there.
 func (e *Engine) TriggerBuild(project, ref string, inputs map[string]string) (string, error) {
 	p, err := e.Platform(project)
@@ -95,7 +130,7 @@ func (e *Engine) BuildRuns(project string) ([]Run, error) {
 		if !validJobPath(p.CI.Job) {
 			return nil, errors.New("请配置 Jenkins 作业路径")
 		}
-		tree := "builds[number,url,result,building,displayName,timestamp,duration,actions[parameters[name,value],lastBuiltRevision[branch[name]]]]{0,20}"
+		tree := "builds[number,queueId,url,result,building,displayName,timestamp,duration,actions[parameters[name,value],causes[userName],lastBuiltRevision[SHA1,branch[name]]]]{0,20}"
 		var data struct {
 			Builds []jenkinsBuild
 			Jobs   []struct {
@@ -116,8 +151,7 @@ func (e *Engine) BuildRuns(project string) ([]Run, error) {
 				if branchName == "" {
 					branchName = p.jenkinsBranch(b, jenkinsRef{})
 				}
-				r := jenkinsRun(b, job, branchName, c.buildURL(c.jobURL(job), b.Number), c.base)
-				r.CreatedAt = time.UnixMilli(b.Timestamp).UTC().Format(time.RFC3339Nano)
+				r := c.historyRun(b, job, branchName)
 				runs = append(runs, r)
 			}
 		}

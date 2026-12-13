@@ -62,6 +62,10 @@ type Platform struct {
 	Environments                                              []Environment
 }
 type Run struct {
+	QueueID int64 `json:"queue_id,omitempty"`
+	Actor   struct {
+		Login string `json:"login"`
+	} `json:"actor"`
 	CreatedAt  string `json:"created_at"`
 	Path       string `json:"path"`
 	UpdatedAt  string `json:"updated_at"`

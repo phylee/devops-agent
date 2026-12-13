@@ -47,7 +47,7 @@ var jenkinsFailureMarkers = []string{
 }
 
 // jenkinsBuildTree 是一次性取回构建判定所需字段的 tree 查询。
-const jenkinsBuildTree = "number,result,building,duration,timestamp,url,displayName,fullDisplayName,_class," +
+const jenkinsBuildTree = "number,queueId,result,building,duration,timestamp,url,displayName,fullDisplayName,_class," +
 	"artifacts[fileName,relativePath],changeSets[items[commitId]]," +
 	"actions[parameters[name,value],lastBuiltRevision[SHA1,branch[name]],causes[shortDescription]]"
 
@@ -64,10 +64,12 @@ type jenkinsAction struct {
 		} `json:"branch"`
 	} `json:"lastBuiltRevision"`
 	Causes []struct {
+		UserName         string `json:"userName"`
 		ShortDescription string `json:"shortDescription"`
 	} `json:"causes"`
 }
 type jenkinsBuild struct {
+	QueueID         int64  `json:"queueId"`
 	Class           string `json:"_class"`
 	Number          int64  `json:"number"`
 	Result          string `json:"result"`
@@ -382,7 +384,7 @@ func (b jenkinsBuild) finishedAt() string {
 		return ""
 	}
 	end := b.Timestamp + max(b.Duration, 0)
-	return time.UnixMilli(end).UTC().Format(time.RFC3339)
+	return time.UnixMilli(end).UTC().Format(time.RFC3339Nano)
 }
 
 func normalizeRef(s string) string {
@@ -412,6 +414,9 @@ func (p Platform) jenkinsBranch(b jenkinsBuild, ref jenkinsRef) string {
 		}
 	}
 	if p.CI.Multibranch {
+		if branch, err := url.PathUnescape(ref.JobName); err == nil {
+			return branch
+		}
 		return ref.JobName
 	}
 	return ""
@@ -429,7 +434,7 @@ func jenkinsRun(b jenkinsBuild, job, branch, fallbackURL, base string) Run {
 	if name == "" {
 		name = "构建 #" + strconv.FormatInt(b.Number, 10)
 	}
-	return Run{ID: b.Number, URL: u, SHA: b.sha(), Status: b.status(), Conclusion: b.conclusion(), Title: b.DisplayName, Branch: branch, Name: name, Path: job, UpdatedAt: b.finishedAt()}
+	return Run{QueueID: b.QueueID, ID: b.Number, URL: u, SHA: b.sha(), Status: b.status(), Conclusion: b.conclusion(), Title: b.DisplayName, Branch: branch, Name: name, Path: job, UpdatedAt: b.finishedAt()}
 }
 
 func parseJenkinsBuildPath(escaped string) (jobPath, jobName, jobURL string, number int64, err error) {
