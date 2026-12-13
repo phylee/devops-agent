@@ -35,6 +35,7 @@ func (e *Engine) prepareKubeRelease(project string, p Platform, env Environment,
 		return r, err
 	}
 	r.KubeContext, r.Cluster = k.context, k.cluster
+	r.TargetIdentity, r.ContextNamespace = k.identity, k.namespace
 
 	if manifestOnly(env) {
 		return e.prepareManifestOnlyRelease(ctx, project, p, env, kind, source, r, k)
@@ -85,7 +86,7 @@ func (e *Engine) prepareKubeRelease(project string, p Platform, env Environment,
 			}
 		}
 	case "回退":
-		target, err := e.kubeRollbackTarget(project, env, image, w.Image)
+		target, err := e.kubeRollbackTarget(project, env, image, w.Image, k.identity)
 		if err != nil {
 			return r, err
 		}
@@ -113,7 +114,7 @@ func (e *Engine) prepareKubeRelease(project string, p Platform, env Environment,
 		return r, errors.New("操作类型无效")
 	}
 	r.PlanHash = kubePlanHash(p, env, r)
-	return r, put(e.db, "release", r.ID, r)
+	return r, e.storePreview(r)
 }
 
 // prepareManifestOnlyRelease 处理“只给一个 YAML、按原样 apply”的环境。
@@ -152,7 +153,7 @@ func (e *Engine) prepareManifestOnlyRelease(ctx context.Context, project string,
 			r.SourceSHA = ci.Run.SHA
 		}
 	case "回退":
-		_, target, err := e.manifestRollbackPair(project, env)
+		_, target, err := e.manifestRollbackPair(project, env, k.identity)
 		if err != nil {
 			return r, err
 		}
@@ -204,11 +205,11 @@ func (e *Engine) prepareManifestOnlyRelease(ctx context.Context, project string,
 		}
 	}
 	r.PlanHash = kubePlanHash(p, env, r)
-	return r, put(e.db, "release", r.ID, r)
+	return r, e.storePreview(r)
 }
 
 // manifestRollbackPair 返回“当前”和“上一个已验证发布”，用于按 YAML 原样回退。
-func (e *Engine) manifestRollbackPair(project string, env Environment) (*Release, *Release, error) {
+func (e *Engine) manifestRollbackPair(project string, env Environment, identity string) (*Release, *Release, error) {
 	history, err := e.Releases(project)
 	if err != nil {
 		return nil, nil, err
@@ -216,7 +217,7 @@ func (e *Engine) manifestRollbackPair(project string, env Environment) (*Release
 	var cur, target *Release
 	for i := range history {
 		v := &history[i]
-		if v.Backend != "k8s" || v.Environment != env.Name || v.State != "已验证" {
+		if v.TargetIdentity != identity || v.Backend != "k8s" || v.Environment != env.Name || v.State != "已验证" {
 			continue
 		}
 		if cur == nil {
@@ -232,12 +233,15 @@ func (e *Engine) manifestRollbackPair(project string, env Environment) (*Release
 	if target == nil {
 		return nil, nil, errors.New("没有可回退的历史版本")
 	}
+	if err := e.loadSnapshot(target); err != nil {
+		return nil, nil, err
+	}
 	return cur, target, nil
 }
 
 func kubePlanHash(p Platform, env Environment, r Release) string {
 	return hashValue(map[string]any{
-		"policy": r.PolicyHash, "env": env, "kind": r.Kind, "image": r.Image,
+		"target": r.TargetIdentity, "policy": r.PolicyHash, "env": env, "kind": r.Kind, "image": r.Image,
 		"previous": r.PreviousImage, "previousImages": r.PreviousImages, "manifest": r.ManifestHash, "override": r.ImageOverride,
 	})
 }
@@ -266,7 +270,7 @@ type kubeRollback struct {
 
 // kubeRollbackTarget 找到“引入当前版本”的发布，并确认目标镜像正是它的上一版本。
 // 清单回退还要找到目标版本的清单快照；没有快照时只能回退到已记录的镜像版本。
-func (e *Engine) kubeRollbackTarget(project string, env Environment, image, current string) (kubeRollback, error) {
+func (e *Engine) kubeRollbackTarget(project string, env Environment, image, current, identity string) (kubeRollback, error) {
 	history, err := e.Releases(project)
 	if err != nil {
 		return kubeRollback{}, err
@@ -274,7 +278,7 @@ func (e *Engine) kubeRollbackTarget(project string, env Environment, image, curr
 	var cur *Release
 	for i := range history {
 		v := &history[i]
-		if v.Backend == "k8s" && v.Environment == env.Name && v.State == "已验证" && sameImage(v.Image, current) {
+		if v.TargetIdentity == identity && v.Backend == "k8s" && v.Environment == env.Name && v.State == "已验证" && sameImage(v.Image, current) {
 			cur = v
 			break
 		}
@@ -289,13 +293,16 @@ func (e *Engine) kubeRollbackTarget(project string, env Environment, image, curr
 		var target *Release
 		for i := range history {
 			v := &history[i]
-			if v.Backend == "k8s" && v.Environment == env.Name && v.State == "已验证" && v.Mode == "清单" && sameImage(v.Image, image) && len(v.Manifests) > 0 && (v.ManifestCommit != "" || len(v.ManifestSnapshot) > 0) {
+			if v.TargetIdentity == identity && v.Backend == "k8s" && v.Environment == env.Name && v.State == "已验证" && v.Mode == "清单" && sameImage(v.Image, image) && len(v.Manifests) > 0 && (v.ManifestCommit != "" || v.HasSnapshot) {
 				target = v
 				break
 			}
 		}
 		if target == nil {
 			return kubeRollback{}, errors.New("回退目标没有可复用的清单快照")
+		}
+		if err := e.loadSnapshot(target); err != nil {
+			return kubeRollback{}, err
 		}
 		return kubeRollback{ManifestSnapshot: target.ManifestSnapshot, Mode: "清单", Manifests: append([]string(nil), target.Manifests...), ManifestCommit: target.ManifestCommit, ManifestHash: target.ManifestHash, SourceSHA: target.SourceSHA, SourceRun: target.SourceRun}, nil
 	}
@@ -325,6 +332,9 @@ func (e *Engine) approveKubeRelease(probe Release) error {
 	if err != nil {
 		return err
 	}
+	if r.TargetIdentity == "" || k.identity != r.TargetIdentity {
+		return errors.New("集群、Context 或命名空间已变化，请重新预览")
+	}
 	manifest := manifestOnly(env)
 	var plan manifestPlan
 	if r.Mode == "清单" {
@@ -333,6 +343,9 @@ func (e *Engine) approveKubeRelease(probe Release) error {
 			img = r.ImageOverride
 		}
 		if r.Kind == "回退" {
+			if err = e.loadSnapshot(&r); err != nil {
+				return err
+			}
 			plan, err = releaseManifestPlan(r.Project, r, env, img)
 		} else {
 			plan, err = buildManifestPlan(r.Project, env, img)
@@ -452,6 +465,10 @@ func (e *Engine) verifyKubeRelease(k string) (Release, error) {
 	if err != nil {
 		return r, err
 	}
+	if r.TargetIdentity == "" || kc.identity != r.TargetIdentity {
+		r.State, r.Problem = "待人工确认", "集群、Context 或命名空间与预览不一致，请核对部署目标"
+		return r, put(e.db, "release", k, r)
+	}
 	if r.Mode == "清单" {
 		if len(r.Resources) == 0 {
 			r.State, r.Problem = "待人工确认", "缺少逐资源执行记录，请重新预览发布"
@@ -466,6 +483,9 @@ func (e *Engine) verifyKubeRelease(k string) (Release, error) {
 		image := r.Image
 		if manifestOnly(env) {
 			image = r.ImageOverride
+		}
+		if err = e.loadSnapshot(&r); err != nil {
+			return r, err
 		}
 		plan, planErr := releaseManifestPlan(r.Project, r, env, image)
 		if planErr == nil && len(plan.Documents) != len(r.Resources) {

@@ -59,6 +59,7 @@ type workloadRef struct {
 }
 
 type kubeClient struct {
+	identity  string
 	typed     kubernetes.Interface
 	dynamic   dynamic.Interface
 	discovery discovery.DiscoveryInterface
@@ -146,15 +147,22 @@ func (p Platform) kubeClientFor(env Environment) (*kubeClient, error) {
 	if err != nil {
 		return nil, fmt.Errorf("读取 kubeconfig: %w", err)
 	}
-	contextName := raw.CurrentContext
-	clusterServer := ""
-	if c, ok := raw.Contexts[contextName]; ok {
-		if v, ok := raw.Clusters[c.Cluster]; ok {
-			clusterServer = v.Server
-		}
+	contextName := context
+	if contextName == "" {
+		contextName = raw.CurrentContext
 	}
-	namespace, _, _ := loader.Namespace()
-
+	namespace, _, err := loader.Namespace()
+	if err != nil {
+		return nil, err
+	}
+	if len(cfg.CAData) == 0 && cfg.CAFile != "" {
+		cfg.CAData, err = os.ReadFile(cfg.CAFile)
+		if err != nil {
+			return nil, err
+		}
+		cfg.CAFile = ""
+	}
+	identity := hashValue([]any{contextName, cfg.Host, namespace, cfg.ServerName, cfg.Insecure, digest(cfg.CAData)})
 	typed, err := kubernetes.NewForConfig(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("创建 Kubernetes 客户端: %w", err)
@@ -165,7 +173,7 @@ func (p Platform) kubeClientFor(env Environment) (*kubeClient, error) {
 	}
 	disc := typed.Discovery()
 	mapper := restmapper.NewDeferredDiscoveryRESTMapper(memory.NewMemCacheClient(disc))
-	return &kubeClient{typed: typed, dynamic: dyn, discovery: disc, mapper: mapper, context: contextName, cluster: clusterServer, namespace: namespace}, nil
+	return &kubeClient{typed: typed, dynamic: dyn, discovery: disc, mapper: mapper, context: contextName, cluster: cfg.Host, identity: identity, namespace: namespace}, nil
 }
 
 func (e *Engine) TestKube(project string) (KubeInfo, error) {
@@ -449,7 +457,7 @@ func readManifestFile(root *os.Root, rel string) ([]byte, error) {
 	if ext != ".yaml" && ext != ".yml" {
 		return nil, fmt.Errorf("清单 %s 不是 YAML 文件", rel)
 	}
-	f, err := root.Open(rel)
+	f, err := openLocalFile(root, rel)
 	if err != nil {
 		return nil, fmt.Errorf("读取清单 %s: %w", rel, err)
 	}

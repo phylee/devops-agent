@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"crypto/cipher"
 	"crypto/rand"
 	"crypto/sha256"
 	"database/sql"
@@ -17,19 +18,20 @@ import (
 )
 
 type Engine struct {
-	lock       *os.File
-	db         *sql.DB
-	Dir        string
-	mu         sync.Mutex
-	platformMu sync.Mutex
-	tokenMu    sync.Mutex
-	fileLocks  sync.Map
-	fileOwners sync.Map
-	workers    map[string]context.CancelFunc
-	sessions   map[string]*connection
-	notify     func(string)
-	wg         sync.WaitGroup
-	closing    bool
+	snapshotCipher cipher.AEAD
+	lock           *os.File
+	db             *sql.DB
+	Dir            string
+	mu             sync.Mutex
+	platformMu     sync.Mutex
+	tokenMu        sync.Mutex
+	fileLocks      sync.Map
+	fileOwners     sync.Map
+	workers        map[string]context.CancelFunc
+	sessions       map[string]*connection
+	notify         func(string)
+	wg             sync.WaitGroup
+	closing        bool
 }
 
 func Open(dir string, notify func(string)) (*Engine, error) {
@@ -60,6 +62,8 @@ func Open(dir string, notify func(string)) (*Engine, error) {
 	}
 	db.SetMaxOpenConns(1)
 	_, err = db.Exec(`CREATE TABLE IF NOT EXISTS objects(kind TEXT, id TEXT, data TEXT NOT NULL, PRIMARY KEY(kind,id));
+ CREATE TABLE IF NOT EXISTS file_changes(task TEXT NOT NULL,turn INTEGER NOT NULL,path TEXT NOT NULL,body BLOB NOT NULL, PRIMARY KEY(task,turn,path));
+ CREATE TRIGGER IF NOT EXISTS delete_task_changes AFTER DELETE ON objects WHEN OLD.kind='task' BEGIN DELETE FROM file_changes WHERE task=OLD.id; END;
  CREATE TABLE IF NOT EXISTS events(seq INTEGER PRIMARY KEY AUTOINCREMENT, task TEXT NOT NULL, at TEXT NOT NULL, message TEXT NOT NULL);
  CREATE INDEX IF NOT EXISTS task_events ON events(task,seq);
  CREATE INDEX IF NOT EXISTS task_project_updated ON objects(json_extract(data,'$.Project'),json_extract(data,'$.Updated') DESC,id DESC) WHERE kind='task';`)
@@ -72,6 +76,10 @@ func Open(dir string, notify func(string)) (*Engine, error) {
 		return nil, err
 	}
 	e := &Engine{lock: lock, db: db, Dir: dir, workers: map[string]context.CancelFunc{}, sessions: map[string]*connection{}, notify: notify}
+	if err = e.initSnapshots(); err != nil {
+		db.Close()
+		return nil, err
+	}
 	if err = e.migrateModels(); err != nil {
 		db.Close()
 		return nil, err
