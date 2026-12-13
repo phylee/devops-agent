@@ -53,6 +53,7 @@ type Check struct {
 }
 
 type ObservabilityInput struct {
+	Revision     string
 	Connections  []Connection
 	Environments []EnvironmentObservation
 }
@@ -77,6 +78,7 @@ type ObservedEnvironment struct {
 }
 
 type ObservabilityView struct {
+	Revision     string
 	Connections  []Connection
 	Environments []ObservedEnvironment
 }
@@ -450,7 +452,7 @@ func (e *Engine) Observability(project string) (ObservabilityView, error) {
 	if err != nil {
 		return ObservabilityView{}, err
 	}
-	view := ObservabilityView{Connections: effectiveConnections(p), Environments: []ObservedEnvironment{}}
+	view := ObservabilityView{Revision: p.Revision, Connections: effectiveConnections(p), Environments: []ObservedEnvironment{}}
 	for _, env := range p.Environments {
 		if env.Name == "" {
 			continue
@@ -466,7 +468,18 @@ func (e *Engine) Observability(project string) (ObservabilityView, error) {
 
 // SaveObservability 只更新观测连接与检查项，保留同一环境的发布目标。
 func (e *Engine) SaveObservability(project string, in ObservabilityInput) error {
-	p, err := e.Platform(project)
+	return e.saveObservation(project, in, false)
+}
+func (e *Engine) SaveObservationDraft(project string, in ObservabilityInput) error {
+	return e.saveObservation(project, in, true)
+}
+func (e *Engine) saveObservation(project string, in ObservabilityInput, check bool) error {
+	e.platformMu.Lock()
+	defer e.platformMu.Unlock()
+	p, err := e.readPlatform(project)
+	if err == nil && check && p.Revision != in.Revision {
+		return errPlatformChanged
+	}
 	if err != nil {
 		return err
 	}

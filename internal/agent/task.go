@@ -18,6 +18,7 @@ import (
 )
 
 type Request struct {
+	ModelID              string
 	Project, Goal, Skill string
 	IncidentID           string
 	Files                []string
@@ -98,7 +99,7 @@ func (e *Engine) Create(r Request) (string, error) {
 			return "", errors.New("文件路径无效")
 		}
 	}
-	cfg, err := e.Settings()
+	cfg, err := e.settingsForModel(r.ModelID)
 	if err != nil {
 		return "", err
 	}
@@ -146,7 +147,7 @@ func (e *Engine) Create(r Request) (string, error) {
 	if err = e.save(&t, "开始新对话"); err != nil {
 		return "", err
 	}
-	if err = e.Resume(k); err != nil {
+	if err = e.ResumeWithModel(k, cfg.ModelID); err != nil {
 		t.Status = "失败"
 		t.Problem = redact(err.Error())
 		e.save(&t, t.Problem)
@@ -156,7 +157,8 @@ func (e *Engine) Create(r Request) (string, error) {
 }
 
 // Send 在已有会话中追加一条用户消息并立即开始处理，历史消息会一起发给模型。
-func (e *Engine) Send(k, text string) error {
+func (e *Engine) Send(k, text string) error { return e.SendWithModel(k, text, "") }
+func (e *Engine) SendWithModel(k, text, modelID string) error {
 	text = strings.TrimSpace(text)
 	if text == "" {
 		return errors.New("请输入内容")
@@ -179,13 +181,18 @@ func (e *Engine) Send(k, text string) error {
 	if n := len(t.Messages); n > 0 && t.Messages[n-1].Role == "user" {
 		return errors.New("上一条消息尚未回复，请先点“继续”")
 	}
+	if modelID != "" {
+		if t.Config, err = e.settingsForModel(modelID); err != nil {
+			return err
+		}
+	}
 	t.Messages = append(t.Messages, Message{Role: "user", Text: text, At: now()})
 	t.Problem = ""
 	t.Status = "运行中"
 	if err = e.save(&t, "收到新消息"); err != nil {
 		return err
 	}
-	if err = e.resume(k); err != nil {
+	if err = e.resume(k, modelID); err != nil {
 		t.Status = "失败"
 		t.Problem = redact(err.Error())
 		e.save(&t, t.Problem)
@@ -194,14 +201,15 @@ func (e *Engine) Send(k, text string) error {
 	return nil
 }
 
-func (e *Engine) Resume(k string) error {
+func (e *Engine) Resume(k string) error { return e.ResumeWithModel(k, "") }
+func (e *Engine) ResumeWithModel(k, modelID string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	return e.resume(k)
+	return e.resume(k, modelID)
 }
 
 // resume 在已持有 e.mu 的情况下启动一轮处理。
-func (e *Engine) resume(k string) error {
+func (e *Engine) resume(k, modelID string) error {
 	if e.closing || e.workers[k] != nil {
 		return errors.New("任务正在运行或应用正在关闭")
 	}
@@ -215,7 +223,7 @@ func (e *Engine) resume(k string) error {
 	if len(t.Messages) == 0 || t.Messages[len(t.Messages)-1].Role != "user" {
 		return errors.New("没有待回复的消息")
 	}
-	cfg, err := e.Settings()
+	cfg, err := e.settingsForModel(modelID)
 	if err != nil {
 		return err
 	}
@@ -1257,7 +1265,8 @@ func (e *Engine) chatWithTools(ctx context.Context, s Settings, messages []chatM
 	if err := validateEndpoint(s.Endpoint); err != nil {
 		return chatResult{}, err
 	}
-	token, err := e.modelToken(s.ModelID, s.Endpoint)
+	model, err := e.connectionModel(s.ModelID, s.Endpoint)
+	token := model.APIKey
 	if err != nil {
 		return chatResult{}, err
 	}
@@ -1275,7 +1284,11 @@ func (e *Engine) chatWithTools(ctx context.Context, s Settings, messages []chatM
 	if token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
-	res, err := (&http.Client{CheckRedirect: noRedirect, Timeout: 2 * time.Minute}).Do(req)
+	client, err := model.Network.client(2 * time.Minute)
+	if err != nil {
+		return chatResult{}, err
+	}
+	res, err := client.Do(req)
 	if err != nil {
 		return chatResult{}, err
 	}

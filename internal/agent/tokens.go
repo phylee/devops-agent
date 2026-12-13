@@ -27,7 +27,7 @@ func (e *Engine) loadTokens() (map[string]string, error) {
 	if json.Unmarshal(b, &out) != nil {
 		return nil, errors.New("凭据配置文件格式错误")
 	}
-	return out, nil
+	return out, e.recoverPlatform(out)
 }
 
 func (e *Engine) readTokens() (map[string]string, error) {

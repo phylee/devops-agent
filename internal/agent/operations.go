@@ -54,6 +54,7 @@ type CIConfig struct {
 	Multibranch   bool
 }
 type Platform struct {
+	Revision                                                  string `json:",omitempty" yaml:"-"`
 	Repository, GitHubToken, Prometheus, Loki, TelemetryToken string
 	CI                                                        CIConfig
 	Kubeconfig, KubeContext                                   string
@@ -95,6 +96,11 @@ var labelValue = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,120}$`)
 // Platform 读取项目平台配置并回填凭据。凭据保存在 config/tokens.json，
 // 不会进入 SQLite、发布记录或模型上下文。
 func (e *Engine) Platform(project string) (Platform, error) {
+	e.platformMu.Lock()
+	defer e.platformMu.Unlock()
+	return e.readPlatform(project)
+}
+func (e *Engine) readPlatform(project string) (Platform, error) {
 	p, err := get[Platform](e, "platform", project)
 	if err == sql.ErrNoRows {
 		return Platform{}, nil
@@ -132,6 +138,7 @@ func (p *Platform) clearTokens() {
 // policyHash 只覆盖发布相关配置，不含凭据：轮换 Token 不会让待审批的发布失效。
 func (p Platform) policyHash() string {
 	p.clearTokens()
+	p.Revision = ""
 	return hashValue(p)
 }
 
@@ -154,10 +161,8 @@ func (e *Engine) savePlatform(project string, p Platform) error {
 		values[connectionTokenKey(project, c.ID)] = c.Token
 	}
 	p.clearTokens()
-	if err := put(e.db, "platform", project, p); err != nil {
-		return err
-	}
-	return e.replaceTokens("project:"+project+":", values)
+	p.Revision = id()
+	return e.commitPlatform(project, p, values)
 }
 func SuggestedPlatform(path string) (Platform, error) {
 	f := filepath.Join(path, ".devops-agent.yaml")
@@ -179,6 +184,11 @@ func SuggestedPlatform(path string) (Platform, error) {
 	return cfg.Platform, err
 }
 func (e *Engine) SavePlatform(project string, p Platform) error {
+	e.platformMu.Lock()
+	defer e.platformMu.Unlock()
+	return e.validateAndSave(project, p)
+}
+func (p *Platform) normalizeCI() error {
 	p.CI.Provider = strings.ToLower(strings.TrimSpace(p.CI.Provider))
 	p.CI.URL = strings.TrimSpace(p.CI.URL)
 	p.CI.Job = strings.TrimSpace(p.CI.Job)
@@ -191,7 +201,6 @@ func (e *Engine) SavePlatform(project string, p Platform) error {
 	p.CI.Token = strings.TrimSpace(p.CI.Token)
 	p.CI.BranchParam = strings.TrimSpace(p.CI.BranchParam)
 	p.GitHubToken = strings.TrimSpace(p.GitHubToken)
-	p.TelemetryToken = strings.TrimSpace(p.TelemetryToken)
 	switch p.CI.Provider {
 	case "":
 		// 旧配置可能只填了 Jenkins 地址/作业而未写 provider。
@@ -236,6 +245,13 @@ func (e *Engine) SavePlatform(project string, p Platform) error {
 			return errors.New("Jenkins 用户名过长")
 		}
 	}
+	return nil
+}
+func (e *Engine) validateAndSave(project string, p Platform) error {
+	if err := p.normalizeCI(); err != nil {
+		return err
+	}
+	p.TelemetryToken = strings.TrimSpace(p.TelemetryToken)
 	for _, raw := range []string{p.Prometheus, p.Loki} {
 		if raw != "" {
 			if err := validateEndpoint(raw); err != nil {
@@ -342,6 +358,9 @@ func (p Platform) environment(name string) (Environment, error) {
 	return Environment{}, errors.New("环境未登记")
 }
 func requestWithToken(ctx context.Context, method, endpoint, secret string, input, output any) error {
+	return requestWithClient(ctx, &http.Client{Timeout: 25 * time.Second, CheckRedirect: noRedirect}, method, endpoint, secret, input, output)
+}
+func requestWithClient(ctx context.Context, client *http.Client, method, endpoint, secret string, input, output any) error {
 	var body io.Reader
 	if input != nil {
 		b, err := json.Marshal(input)
@@ -359,7 +378,7 @@ func requestWithToken(ctx context.Context, method, endpoint, secret string, inpu
 	}
 	r.Header.Set("Accept", "application/json")
 	r.Header.Set("Content-Type", "application/json")
-	res, err := (&http.Client{Timeout: 25 * time.Second, CheckRedirect: noRedirect}).Do(r)
+	res, err := client.Do(r)
 	if err != nil {
 		return err
 	}

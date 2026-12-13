@@ -16,11 +16,14 @@ import (
 // API Key 明文保存在 config/models.json（0600），不再引用钥匙串。
 type Model struct {
 	ID, Name, Endpoint, Model string
+	ProviderID, ProviderName  string
 	HasAPIKey                 bool
 }
 
 type storedModel struct {
+	Network                   ProviderNetwork
 	ID, Name, Endpoint, Model string
+	ProviderID, ProviderName  string
 	APIKey                    string `json:"apiKey,omitempty"`
 }
 
@@ -40,7 +43,7 @@ func defaultSettings() Settings {
 }
 
 func modelView(m storedModel) Model {
-	return Model{ID: m.ID, Name: m.Name, Endpoint: m.Endpoint, Model: m.Model, HasAPIKey: m.APIKey != ""}
+	return Model{ProviderID: m.ProviderID, ProviderName: m.ProviderName, ID: m.ID, Name: m.Name, Endpoint: m.Endpoint, Model: m.Model, HasAPIKey: m.APIKey != ""}
 }
 
 func activeStored(f modelsFile) *storedModel {
@@ -63,11 +66,7 @@ func (e *Engine) readModels() (modelsFile, error) {
 	if err != nil {
 		return modelsFile{}, err
 	}
-	var f modelsFile
-	if json.Unmarshal(b, &f) != nil {
-		return f, errors.New("模型配置文件格式错误")
-	}
-	return f, nil
+	return decodeModels(b)
 }
 
 // Models 返回所有已保存的模型配置，不包含密钥。
@@ -85,12 +84,28 @@ func (e *Engine) Models() ([]Model, error) {
 
 // Settings 返回当前选中模型和执行预算。
 func (e *Engine) Settings() (Settings, error) {
+	return e.settingsForModel("")
+}
+func (e *Engine) settingsForModel(modelID string) (Settings, error) {
 	s := defaultSettings()
 	f, err := e.readModels()
 	if err != nil {
 		return s, err
 	}
-	if m := activeStored(f); m != nil {
+	m := activeStored(f)
+	if modelID != "" {
+		m = nil
+		for i := range f.Models {
+			if f.Models[i].ID == modelID {
+				m = &f.Models[i]
+				break
+			}
+		}
+		if m == nil {
+			return s, errors.New("所选模型已删除，请重新选择")
+		}
+	}
+	if m != nil {
 		s.ModelID, s.Endpoint, s.Model = m.ID, m.Endpoint, m.Model
 		s.HasAPIKey = m.APIKey != ""
 	}
@@ -115,7 +130,7 @@ func (e *Engine) SaveBudget(maxSteps int) error {
 		f.Models = []storedModel{}
 	}
 	f.MaxSteps = maxSteps
-	return writePrivateJSON(e.modelsPath(), f)
+	return e.writeModels(f)
 }
 
 // SaveModel 新增或更新一个模型配置；密钥留空时保留原值。
@@ -158,6 +173,9 @@ func (e *Engine) SaveModel(m Model, input string, clear bool) (Model, error) {
 	next := storedModel{ID: m.ID, Name: name, Endpoint: endpoint, Model: modelName}
 	if index >= 0 {
 		next = f.Models[index]
+		if next.provider().endpoint != strings.TrimRight(endpoint, "/") || clear || input != "" && input != next.APIKey {
+			next.ProviderID, next.ProviderName = "", ""
+		}
 		next.Name, next.Endpoint, next.Model = name, endpoint, modelName
 		switch {
 		case clear:
@@ -182,7 +200,7 @@ func (e *Engine) SaveModel(m Model, input string, clear bool) (Model, error) {
 		f.Active = next.ID
 	}
 	f.Models[index] = next
-	if err := writePrivateJSON(e.modelsPath(), f); err != nil {
+	if err := e.writeModels(f); err != nil {
 		return Model{}, err
 	}
 	return modelView(next), nil
@@ -199,7 +217,7 @@ func (e *Engine) ActivateModel(modelID string) error {
 	for _, m := range f.Models {
 		if m.ID == modelID {
 			f.Active = modelID
-			return writePrivateJSON(e.modelsPath(), f)
+			return e.writeModels(f)
 		}
 	}
 	return errors.New("模型配置不存在")
@@ -215,7 +233,7 @@ func (e *Engine) RemoveModel(modelID string) error {
 	}
 	kept := f.Models[:0]
 	for _, m := range f.Models {
-		if m.ID != modelID {
+		if m.ID != modelID && m.ProviderID != modelID {
 			kept = append(kept, m)
 		}
 	}
@@ -229,7 +247,7 @@ func (e *Engine) RemoveModel(modelID string) error {
 			f.Active = f.Models[0].ID
 		}
 	}
-	return writePrivateJSON(e.modelsPath(), f)
+	return e.writeModels(f)
 }
 
 // SaveModelSettings 兼容旧调用：更新当前模型，或创建第一个模型。
@@ -275,8 +293,19 @@ func writePrivateJSON(dest string, v any) error {
 
 // migrateModels 把旧版单模型配置或按项目保存的模型配置迁移成模型列表。
 func (e *Engine) migrateModels() error {
-	if _, err := os.Stat(e.modelsPath()); !errors.Is(err, os.ErrNotExist) {
-		return nil
+	if b, err := os.ReadFile(e.modelsPath()); !errors.Is(err, os.ErrNotExist) {
+		if err != nil {
+			return err
+		}
+		var raw map[string]json.RawMessage
+		if json.Unmarshal(b, &raw) != nil || raw["models"] == nil || raw["providers"] != nil {
+			return nil
+		}
+		f, err := decodeModels(b)
+		if err != nil {
+			return err
+		}
+		return e.writeModels(f)
 	}
 	legacy := storedModel{}
 	if b, err := os.ReadFile(e.legacyModelPath()); err == nil {
@@ -301,7 +330,7 @@ func (e *Engine) migrateModels() error {
 	if legacy.Name == "" {
 		legacy.Name = "默认模型"
 	}
-	return writePrivateJSON(e.modelsPath(), modelsFile{Active: legacy.ID, Models: []storedModel{legacy}})
+	return e.writeModels(modelsFile{Active: legacy.ID, Models: []storedModel{legacy}})
 }
 
 func legacyFromProjects(dir string) storedModel {
@@ -343,7 +372,7 @@ func (e *Engine) ModelKey(modelID string) (string, error) {
 		return "", err
 	}
 	for _, m := range f.Models {
-		if m.ID != modelID {
+		if m.ID != modelID && m.ProviderID != modelID {
 			continue
 		}
 		return m.APIKey, nil
@@ -354,6 +383,9 @@ func (e *Engine) ModelKey(modelID string) (string, error) {
 // ModelList 从模型端点读取可用模型名称，供设置页选择。
 // apiKey 为空时，若 modelID 对应已保存的配置则复用其密钥。
 func (e *Engine) ModelList(endpoint, modelID, apiKey string) ([]string, error) {
+	return e.FetchModels(endpoint, modelID, apiKey, ProviderNetwork{})
+}
+func (e *Engine) FetchModels(endpoint, modelID, apiKey string, network ProviderNetwork) ([]string, error) {
 	endpoint = strings.TrimSpace(endpoint)
 	if err := validateEndpoint(endpoint); err != nil {
 		return nil, err
@@ -365,18 +397,23 @@ func (e *Engine) ModelList(endpoint, modelID, apiKey string) ([]string, error) {
 			return nil, err
 		}
 		for _, m := range f.Models {
-			if m.ID != modelID {
+			if m.ID != modelID && m.ProviderID != modelID {
 				continue
+			}
+			if strings.TrimRight(m.Endpoint, "/") != strings.TrimRight(endpoint, "/") {
+				return nil, errors.New("更换地址后请重新输入 API Key")
 			}
 			token = m.APIKey
 			break
 		}
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
+	client, err := network.client(25 * time.Second)
+	if err != nil {
+		return nil, err
+	}
 	url := strings.TrimRight(endpoint, "/") + "/models"
 	var data struct{ Data []struct{ ID string } }
-	if err := requestWithToken(ctx, "GET", url, token, nil, &data); err != nil {
+	if err := requestWithClient(context.Background(), client, "GET", url, token, nil, &data); err != nil {
 		fmt.Fprintf(os.Stderr, "model list %s failed: %v\n", url, err)
 		return nil, fmt.Errorf("获取模型列表失败: %w", err)
 	}
@@ -393,9 +430,13 @@ func (e *Engine) ModelList(endpoint, modelID, apiKey string) ([]string, error) {
 
 // modelToken 返回指定模型配置中的凭据。
 func (e *Engine) modelToken(modelID, endpoint string) (string, error) {
+	m, err := e.connectionModel(modelID, endpoint)
+	return m.APIKey, err
+}
+func (e *Engine) connectionModel(modelID, endpoint string) (storedModel, error) {
 	f, err := e.readModels()
 	if err != nil {
-		return "", err
+		return storedModel{}, err
 	}
 	var found *storedModel
 	for i := range f.Models {
@@ -409,10 +450,66 @@ func (e *Engine) modelToken(modelID, endpoint string) (string, error) {
 		}
 	}
 	if found == nil {
-		return "", errors.New("模型配置已删除，请重新选择")
+		return storedModel{}, errors.New("模型配置已删除，请重新选择")
 	}
 	if found.Endpoint != endpoint {
-		return "", errors.New("模型连接已变更，请重试")
+		return storedModel{}, errors.New("模型连接已变更，请重试")
 	}
-	return found.APIKey, nil
+	return *found, nil
+}
+
+// ImportModels saves a selection from one endpoint in a single file replacement.
+func (e *Engine) ImportModels(endpoint, source, key string, names []string) error {
+	endpoint = strings.TrimSpace(endpoint)
+	key = strings.TrimSpace(key)
+	if err := validateEndpoint(endpoint); err != nil {
+		return err
+	}
+	if len(names) == 0 {
+		return errors.New("请勾选模型")
+	}
+	if strings.ContainsAny(key, "\r\n") || len(key) > 16384 {
+		return errors.New("API Key 格式无效")
+	}
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	f, err := e.readModels()
+	if err != nil {
+		return err
+	}
+	if source != "" && key == "" {
+		found := false
+		for _, m := range f.Models {
+			if m.ID == source && strings.TrimRight(m.Endpoint, "/") == strings.TrimRight(endpoint, "/") {
+				key = m.APIKey
+				found = true
+				break
+			}
+		}
+		if !found {
+			return errors.New("请重新输入该地址的 API Key")
+		}
+	}
+	seen := map[string]bool{}
+	for _, m := range f.Models {
+		if strings.TrimRight(m.Endpoint, "/") == strings.TrimRight(endpoint, "/") && m.APIKey == key {
+			seen[m.Model] = true
+		}
+	}
+	for _, name := range names {
+		name = strings.TrimSpace(name)
+		if name == "" {
+			return errors.New("模型名称不能为空")
+		}
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		m := storedModel{ID: id(), Name: name, Endpoint: endpoint, Model: name, APIKey: key}
+		f.Models = append(f.Models, m)
+		if f.Active == "" {
+			f.Active = m.ID
+		}
+	}
+	return e.writeModels(f)
 }
