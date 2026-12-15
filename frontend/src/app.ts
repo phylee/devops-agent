@@ -1,3 +1,4 @@
+import {headerEditor,initialHeaders} from './http_headers';
 import {icon,projectNav,initAppearance} from './appearance';
 import {openInvestigation,discoverySummary} from './smart_observation';
 import {modelSettings} from './model_settings';
@@ -355,7 +356,26 @@ async function skillPage(){const projectPath=project?.Path;skills=await api().Sk
 function editSkill(s:any){const text=s?.Document||'---\nname: my-skill\ndescription: 描述适用场景\n---\n\n';modal('编辑 Skill',area('SKILL.md','doc',text,13)+(s?.Assets?'<p>附件　'+esc(Object.keys(s.Assets).join('、')||'无')+'</p>':'')+button('预览版本',()=>{const doc=val('doc');const old=skills.find(v=>v.Name===s?.Name);modal('确认 Skill 版本',(old?'<details><summary>已安装版本</summary>'+pre(old.Document)+'</details>':'')+'<h3>待保存内容</h3>'+pre(doc)+button('保存版本',async()=>{await api().SaveSkill({Document:doc,Assets:s?.Assets||{}});await done()},'primary'))},'primary'))}
 function confirmAction(title:string,text:string,fn:()=>Promise<unknown>){modal(title,'<p>'+esc(text)+'</p>'+button('确认',async()=>{await fn();await done()},'danger'))}
 async function serverPage(){const projectPath=project?.Path;servers=await api().Servers();grants=project?await api().Grants(projectPath):[];el('view').innerHTML=header('MCP Servers',button('添加服务',()=>editServer(null),'primary'),'配置服务连接和项目工具权限。')+(servers.length?servers.map(s=>`<article class="card"><div class="row"><h2>${esc(s.Name)}</h2><span class="pill">${s.Connected?'已连接':'未连接'}</span></div><p class="mono">${esc(s.ID)} · ${esc(s.Transport==='stdio'?[s.Command,...s.Args||[]].join(' '):s.URL)}</p><div class="actions">${button(s.Connected?'重新连接':'测试并连接',async()=>{await api().Connect(s.ID);await render()})}${s.Connected?button('断开',async()=>{await api().Disconnect(s.ID);await render()}):''}${button('编辑',()=>editServer(s))}${button('移除',()=>confirmAction('移除服务',s.Name,()=>api().RemoveServer(s.ID)))}</div>${s.LastSuccess?'<small>最近连接　'+esc(new Date(s.LastSuccess).toLocaleString())+'</small>':''}${(s.Tools||[]).map((t:any)=>{const allowed=grants.some(g=>g.Server===s.ID&&g.Tool===t.Name&&g.Hash===t.Hash&&g.Version===s.Version);return '<details><summary>'+esc(t.Name)+(allowed?' · 已授权':'')+'</summary><p>'+esc(t.Description)+'</p>'+pre(JSON.stringify(t.Schema,null,2))+(project?button(allowed?'撤销项目授权':'授权给当前项目',async()=>{await api().Allow(projectPath,s.ID,t.Name,!allowed);await render()}):'')+'</details>'}).join('')}</article>`).join(''):empty('尚未配置 MCP Server','连接本地程序或远程服务，然后按项目选择允许调用的工具。'))}
-function editServer(s:any){modal('MCP Server 配置',field('名称','sname',s?.Name)+'<label for="transport_btn">传输</label>'+picker('transport',[['stdio','本地 stdio'],['http','Streamable HTTP']],s?.Transport||'stdio')+'<div id="local">'+field('可执行文件绝对路径','cmd',s?.Command)+area('参数（每行一个）','argv',(s?.Args||[]).join('\n'),2)+field('工作目录','cwd',s?.Dir)+area('环境变量（JSON 对象）','env',JSON.stringify(s?.Env||{}),2)+area('敏感环境变量（JSON 对象，值按 Token 保存）','secretEnv',JSON.stringify(s?.Secrets||{}),2)+'</div><div id="http">'+field('服务地址','url',s?.URL)+secret('Bearer Token','mkey',s?.Token||'')+'</div>'+button('保存配置',async()=>{await api().SaveServer({ID:s?.ID||'',Name:val('sname'),Transport:val('transport'),Command:val('cmd'),Args:val('argv').split('\n').filter(Boolean),Dir:val('cwd'),Env:JSON.parse(val('env')),Secrets:JSON.parse(val('secretEnv')),URL:val('url'),Token:val('mkey')});await done()},'primary'));const switchTransport=()=>{el('http').hidden=val('transport')!=='http';el('local').hidden=val('transport')!=='stdio'};el<HTMLInputElement>('transport').onchange=switchTransport;switchTransport()}
+function editServer(s:any){
+ const headers=headerEditor(initialHeaders(s));
+ modal('MCP Server 配置',field('名称','sname',s?.Name)+
+  '<label for="transport_btn">传输</label>'+picker('transport',[['stdio','本地 stdio'],['http','Streamable HTTP']],s?.Transport||'stdio')+
+  '<div id="local">'+field('可执行文件绝对路径','cmd',s?.Command)+
+  area('参数（每行一个）','argv',(s?.Args||[]).join('\n'),2)+field('工作目录','cwd',s?.Dir)+
+  area('环境变量（JSON 对象）','env',JSON.stringify(s?.Env||{}),2)+
+  area('敏感环境变量（JSON 对象，值按 Token 保存）','secretEnv',JSON.stringify(s?.Secrets||{}),2)+'</div>'+
+  '<div id="http">'+field('服务地址','url',s?.URL)+'<div id="mcpHeaders"></div></div>'+
+  button('保存配置',async()=>{
+   await api().SaveServer({ID:s?.ID||'',Name:val('sname'),Transport:val('transport'),Command:val('cmd'),
+    Args:val('argv').split('\n').filter(Boolean),Dir:val('cwd'),Env:JSON.parse(val('env')),Secrets:JSON.parse(val('secretEnv')),
+    URL:val('url'),Token:'',Headers:val('transport')==='http'?headers.read():{}});
+   await done()
+  },'primary'));
+ headers.mount('mcpHeaders');
+ const switchTransport=()=>{el('http').hidden=val('transport')!=='http';el('local').hidden=val('transport')!=='stdio'};
+ el<HTMLInputElement>('transport').onchange=switchTransport;
+ switchTransport()
+}
 
 function deployEnvForm(existing:any,revision:string){
  const e=existing||{};
@@ -754,13 +774,16 @@ function obsLabelsText(labels:any){return Object.entries(labels||{}).map(([k,v])
 function obsParseLabels(raw:string){const out:any={};for(const line of raw.split('\n')){const i=line.indexOf('=');if(i>0){const k=line.slice(0,i).trim(),v=line.slice(i+1).trim();if(k&&v)out[k]=v}}return out}
 function observabilitySettings(o:any){
  const path=project.Path;
- const entries=(o.Connections||[]).map((conn:any)=>({original:conn.ID,conn:{...conn}}));
- const read=(i:number)=>{
+ const entry=(conn:any,original:string)=>({original,conn:{...conn},headers:headerEditor(initialHeaders(conn),
+  conn.Kind==='elasticsearch'?'例如 Authorization，值填 ApiKey 加空格和编码后的 API Key':
+  conn.Kind==='loki'?'可填写 Authorization 和多租户请求头 X-Scope-OrgID':undefined)});
+ const entries=(o.Connections||[]).map((conn:any)=>entry(conn,conn.ID));
+ const read=(i:number,validate=true)=>{
   const prefix='oc'+i+'_';
-  return {...entries[i].conn,ID:val(prefix+'ID').trim(),Name:val(prefix+'Name').trim(),URL:val(prefix+'URL').trim(),Token:val(prefix+'Token').trim()}
+  return {...entries[i].conn,ID:val(prefix+'ID').trim(),Name:val(prefix+'Name').trim(),URL:val(prefix+'URL').trim(),Token:'',Headers:validate?entries[i].headers.read():{}}
  };
- function sync(){
-  entries.forEach((item:any,i:number)=>{item.conn=read(i)})
+ function sync(validate=false){
+  entries.forEach((item:any,i:number)=>{item.conn=read(i,validate)})
  }
  function add(kind:string){
   sync();
@@ -769,7 +792,7 @@ function observabilitySettings(o:any){
   const conn:any={ID:id,Name:obsKinds[kind],Kind:kind,URL:'',Token:''};
   if(kind==='grafana')conn.Grafana={OrgID:0,Datasources:[]};
   if(kind==='elasticsearch')conn.Elastic={Index:'logs-*',TimeField:'@timestamp',MessageFields:['message'],LevelField:'level',ServiceField:'service',EnvironmentField:'environment',Auth:'apikey'};
-  entries.push({original:'',conn});
+  entries.push(entry(conn,''));
   draw();
   el('oc'+(entries.length-1)+'_URL').focus()
  }
@@ -779,7 +802,7 @@ function observabilitySettings(o:any){
   sync();entries.splice(i,1);draw()
  }
  async function save(){
-  sync();
+  sync(true);
   const renamed=new Map<string,string>();
   const connections=entries.map(({original,conn}:any)=>{
    if(!conn.ID)throw '请填写连接 ID';
@@ -800,12 +823,13 @@ function observabilitySettings(o:any){
   },'测试并发现');
   return '<article class="card"><div class="row"><h3>'+esc(obsKinds[conn.Kind]||conn.Kind)+'</h3><div class="actions">'+test+button('删除',()=>remove(i))+'</div></div>'+
    '<div class="obsGrid">'+obsInput('连接 ID',prefix+'ID',conn.ID)+obsInput('名称',prefix+'Name',conn.Name)+
-   obsInput('URL 地址',prefix+'URL',conn.URL,'url')+'<div>'+secret('Token',prefix+'Token',conn.Token||'')+'</div></div></article>'
+   '</div>'+field('URL 地址',prefix+'URL',conn.URL,'url')+'<div id="'+prefix+'Headers"></div></article>'
  }
  function draw(){
   modal('观测配置','<div class="actions">'+Object.keys(obsKinds).map(k=>button('＋ '+obsKinds[k],()=>add(k))).join('')+'</div>'+
    (entries.map(card).join('')||'<p>选择上方平台添加连接。</p>')+probeResult+
    '<div class="actions">'+button('保存观测配置',save,'primary')+'</div>');
+  entries.forEach((item:any,i:number)=>item.headers.mount('oc'+i+'_Headers'));
   pruneActions()
  }
  draw()

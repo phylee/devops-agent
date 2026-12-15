@@ -53,12 +53,12 @@ func doJSON(ctx context.Context, method, endpoint string, headers map[string]str
 	if err != nil {
 		return err
 	}
-	for k, v := range headers {
-		req.Header.Set(k, v)
-	}
 	req.Header.Set("Accept", "application/json")
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
+	}
+	for k, v := range headers {
+		req.Header.Set(k, v)
 	}
 	res, err := (&http.Client{Timeout: 20 * time.Second, CheckRedirect: noRedirect}).Do(req)
 	if err != nil {
@@ -76,15 +76,19 @@ func doJSON(ctx context.Context, method, endpoint string, headers map[string]str
 	return json.NewDecoder(io.LimitReader(res.Body, 8<<20)).Decode(out)
 }
 
-// authHeaders 按连接类型拼出认证头。Token 为空时不带认证头。
+// Preserve legacy authentication. An explicit query tenant overrides the saved Loki header.
 func (c Connection) authHeaders() map[string]string {
 	secret := c.Token
 	h := map[string]string{}
-	if c.Kind == "loki" && c.Tenant != "" {
-		h["X-Scope-OrgID"] = c.Tenant
-	}
+
 	if c.Grafana != nil && c.Grafana.OrgID > 0 {
 		h["X-Grafana-Org-Id"] = strconv.Itoa(c.Grafana.OrgID)
+	}
+	for name, value := range c.Headers {
+		h[http.CanonicalHeaderKey(name)] = value
+	}
+	if c.Kind == "loki" && c.Tenant != "" {
+		h[http.CanonicalHeaderKey("X-Scope-OrgID")] = c.Tenant
 	}
 	if secret == "" {
 		return h
@@ -125,13 +129,13 @@ func (c Connection) Test(ctx context.Context) error {
 			return err
 		}
 		if health.Database != "" && health.Database != "ok" {
-			return fmt.Errorf("Grafana 数据库状态为 %s", health.Database)
+			return fmt.Errorf("Grafana 数据库状态为 %s", maskHeaders(health.Database, headers))
 		}
-		if c.Token != "" {
+		if c.Token != "" || len(c.Headers) > 0 {
 			now := time.Now()
 			params := url.Values{"from": {strconv.FormatInt(now.Add(-time.Hour).UnixMilli(), 10)}, "to": {strconv.FormatInt(now.UnixMilli(), 10)}, "limit": {"1"}}
 			if err := doJSON(ctx, http.MethodGet, base+"/api/annotations?"+params.Encode(), headers, nil, &[]any{}); err != nil {
-				return fmt.Errorf("读取注解失败，请检查只读 token 权限: %w", err)
+				return fmt.Errorf("读取注解失败，请检查只读权限: %w", err)
 			}
 		}
 		return nil
@@ -243,7 +247,7 @@ func (c Connection) grafanaQuery(ctx context.Context, ds GrafanaDatasource, expr
 	out := []grafanaFrame{}
 	for _, r := range res.Results {
 		if r.Error != "" {
-			return nil, errors.New(r.Error)
+			return nil, errors.New(maskHeaders(r.Error, headers))
 		}
 		out = append(out, r.Frames...)
 	}
@@ -401,7 +405,7 @@ func (c Connection) promMetric(ctx context.Context, expr string, at time.Time) (
 	}
 	if res.Status != "success" {
 		if res.Error != "" {
-			return nil, errors.New(res.Error)
+			return nil, errors.New(maskHeaders(res.Error, headers))
 		}
 		return nil, errors.New("Prometheus 查询未返回 success")
 	}

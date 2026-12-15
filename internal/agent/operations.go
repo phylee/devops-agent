@@ -116,18 +116,26 @@ func (e *Engine) readPlatform(project string) (Platform, error) {
 	if err != nil {
 		return p, err
 	}
-	p.fillTokens(project, tokens)
-	return p, nil
+	err = p.fillTokens(project, tokens)
+	return p, err
 }
 
 // fillTokens 把凭据文件里的值回填到平台配置。
-func (p *Platform) fillTokens(project string, tokens map[string]string) {
+func (p *Platform) fillTokens(project string, tokens map[string]string) error {
 	p.GitHubToken = tokens[projectTokenKey(project, "github")]
 	p.CI.Token = tokens[projectTokenKey(project, "ci")]
 	p.TelemetryToken = tokens[projectTokenKey(project, "telemetry")]
 	for i := range p.Connections {
-		p.Connections[i].Token = tokens[connectionTokenKey(project, p.Connections[i].ID)]
+		c := &p.Connections[i]
+		key := connectionTokenKey(project, c.ID)
+		c.Token = tokens[key]
+		h, err := decodeHeaders(tokens[key+":headers"], c.Token)
+		if err != nil {
+			return err
+		}
+		c.Headers = h
 	}
+	return nil
 }
 
 // clearTokens 清空平台配置里的凭据。连接切片先复制一份，避免把调用方持有的凭据一并清掉。
@@ -136,6 +144,7 @@ func (p *Platform) clearTokens() {
 	p.Connections = append([]Connection(nil), p.Connections...)
 	for i := range p.Connections {
 		p.Connections[i].Token = ""
+		p.Connections[i].Headers = nil
 	}
 }
 
@@ -162,7 +171,9 @@ func (e *Engine) savePlatform(project string, p Platform) error {
 		if err := validSecret(c.Token); err != nil {
 			return err
 		}
-		values[connectionTokenKey(project, c.ID)] = c.Token
+		key := connectionTokenKey(project, c.ID)
+		values[key] = c.Token
+		values[key+":headers"] = encodeHeaders(c.Headers)
 	}
 	p.clearTokens()
 	p.Revision = id()

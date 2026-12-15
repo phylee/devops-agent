@@ -116,7 +116,8 @@ func (e *Engine) commitPlatform(project string, p Platform, values map[string]st
 	}
 	stage := stagedCredentials{Project: project, Revision: p.Revision, Values: values}
 	for _, c := range old.Connections {
-		stage.Previous = append(stage.Previous, connectionTokenKey(project, c.ID))
+		key := connectionTokenKey(project, c.ID)
+		stage.Previous = append(stage.Previous, key, key+":headers")
 	}
 	b, err := json.Marshal(stage)
 	if err != nil {

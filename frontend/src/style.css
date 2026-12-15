@@ -287,7 +287,7 @@ button,input,textarea,select{transition:border-color .15s,background .15s,box-sh
   line-height: 1.5;
 }
 :is(input, textarea, select, .fieldRow, .picker, .tick, small, .obsGrid, datalist)
-  + :is(button:not(.pickerButton, .fieldRow > button), .actions, .row),
+  + :is(button:not(.pickerButton, .fieldRow > button, .headerRow > button), .actions, .row),
 #dialogBody > div:not(.actions, .row) + :is(button, .actions) {
   margin-top: var(--field-gap);
 }
@@ -396,3 +396,12 @@ button.quiet:hover,button.fileChip:hover{background:var(--hover)}
 .historyTable tbody th{font-size:13px}
 #notice{box-shadow:var(--shadow)}
 @media(max-width:960px){.composerBar .keyHint{display:none}}
+
+.headerEditor{margin-top:var(--field-gap)}
+.headerEditor b{font-size:13px;font-weight:500;color:var(--secondary)}
+.headerEditor small{display:block;margin-top:var(--label-gap);overflow-wrap:anywhere}
+.headerRows:empty+small{display:none}
+.headerRow{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr) auto auto;gap:8px;margin-top:var(--label-gap);align-items:center}
+.headerRow input{font:13px/1.6 var(--mono);min-width:0}
+.headerRow button,.addHeader{padding:6px 10px}
+#http+button{margin-top:var(--field-gap)}

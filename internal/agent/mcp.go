@@ -19,9 +19,9 @@ type Server struct {
 	ID, Name, Transport, Command, Dir, URL, Version string
 	Args                                            []string
 	Env, Secrets                                    map[string]string
-	// Token 是 Streamable HTTP 的 Bearer 凭据。Token 和 Secrets 的值保存在
-	// config/tokens.json，SQLite 里只留 Secrets 的变量名。
-	Token string
+	// Token 兼容旧 Bearer 配置。HTTP 请求头和敏感环境变量值只存入 config/tokens.json。
+	Token   string
+	Headers map[string]string `json:",omitempty"`
 }
 type Tool struct {
 	Name, Description, Hash string
@@ -37,6 +37,7 @@ type Grant struct{ Project, Server, Version, Tool, Hash string }
 type connection struct {
 	session *mcp.ClientSession
 	version string
+	headers map[string]string
 	// tools 是最近一次发现的工具清单。刷新和读取都通过原子指针完成，
 	// 这样 tools/list 的网络往返不会挡住读取清单的界面。
 	tools atomic.Pointer[[]Tool]
@@ -53,12 +54,18 @@ func (c *connection) toolList() []Tool {
 	return nil
 }
 
-type authTransport struct{ token string }
+type authTransport struct {
+	token   string
+	headers map[string]string
+}
 
 func (a authTransport) RoundTrip(r *http.Request) (*http.Response, error) {
 	r = r.Clone(r.Context())
 	if a.token != "" {
 		r.Header.Set("Authorization", "Bearer "+a.token)
+	}
+	for name, value := range a.headers {
+		r.Header.Set(name, value)
 	}
 	return http.DefaultTransport.RoundTrip(r)
 }
@@ -69,10 +76,20 @@ func (e *Engine) SaveServer(s Server) (Server, error) {
 	}
 	switch s.Transport {
 	case "stdio":
+		s.Headers = nil
 		if !filepath.IsAbs(s.Command) {
 			return s, errors.New("程序需要绝对路径")
 		}
 	case "http":
+		if err := validateHeaders(s.Headers, s.Token); err != nil {
+			return s, err
+		}
+		for name := range s.Headers {
+			switch http.CanonicalHeaderKey(name) {
+			case "Accept", "Content-Type", "Mcp-Session-Id", "Mcp-Protocol-Version", "Last-Event-Id":
+				return s, errors.New("该请求头由 MCP 协议管理")
+			}
+		}
 		if err := validateEndpoint(s.URL); err != nil {
 			return s, err
 		}
@@ -93,10 +110,11 @@ func (e *Engine) SaveServer(s Server) (Server, error) {
 	if s.ID == "" {
 		s.ID = id()
 	}
-	token, secrets := s.Token, s.Secrets
+	token, secrets, headers := s.Token, s.Secrets, s.Headers
+	s.Headers = nil
 	// 凭据不进 SQLite，也不参与版本摘要：轮换 Token 不会让已授权的工具失效。
 	names := map[string]string{}
-	values := map[string]string{serverTokenKey(s.ID): token}
+	values := map[string]string{serverTokenKey(s.ID): token, serverTokenKey(s.ID) + ":headers": encodeHeaders(headers)}
 	for name, v := range secrets {
 		names[name] = ""
 		values[serverSecretKey(s.ID, name)] = v
@@ -114,7 +132,7 @@ func (e *Engine) SaveServer(s Server) (Server, error) {
 	if err := e.replaceTokens("server:"+s.ID+":", values); err != nil {
 		return s, err
 	}
-	s.Token, s.Secrets = token, secrets
+	s.Token, s.Secrets, s.Headers = token, secrets, headers
 	// 配置已变，旧会话立即失效：锁内只摘下指针，关闭放到锁外。
 	e.mu.Lock()
 	old := e.detach(s.ID)
@@ -124,11 +142,14 @@ func (e *Engine) SaveServer(s Server) (Server, error) {
 }
 
 // fillServerTokens 把凭据文件里的值回填到从 SQLite 读出的服务配置。
-func fillServerTokens(s *Server, tokens map[string]string) {
+func fillServerTokens(s *Server, tokens map[string]string) error {
 	s.Token = tokens[serverTokenKey(s.ID)]
 	for name := range s.Secrets {
 		s.Secrets[name] = tokens[serverSecretKey(s.ID, name)]
 	}
+	h, err := decodeHeaders(tokens[serverTokenKey(s.ID)+":headers"], s.Token)
+	s.Headers = h
+	return err
 }
 
 // server 读取一个服务配置并回填凭据，连接和调用都从这里取 Token。
@@ -141,8 +162,8 @@ func (e *Engine) server(k string) (Server, error) {
 	if err != nil {
 		return s, err
 	}
-	fillServerTokens(&s, tokens)
-	return s, nil
+	err = fillServerTokens(&s, tokens)
+	return s, err
 }
 
 // detach 在已持有 e.mu 时摘下会话。关闭会话要等子进程退出或连接收尾，
@@ -199,7 +220,9 @@ func (e *Engine) Servers() ([]ServerView, error) {
 	e.mu.Unlock()
 	out := []ServerView{}
 	for _, s := range ss {
-		fillServerTokens(&s, tokens)
+		if err := fillServerTokens(&s, tokens); err != nil {
+			return nil, err
+		}
 		v := ServerView{Server: s}
 		v.LastSuccess, _ = get[string](e, "last-connection", s.ID)
 		if c := live[s.ID]; c != nil {
@@ -259,16 +282,16 @@ func (e *Engine) Connect(k string) error {
 		}
 		tr = &mcp.CommandTransport{Command: cmd, TerminateDuration: time.Second}
 	} else {
-		tr = &mcp.StreamableClientTransport{Endpoint: s.URL, HTTPClient: &http.Client{Transport: authTransport{s.Token}, CheckRedirect: noRedirect}, MaxRetries: -1}
+		tr = &mcp.StreamableClientTransport{Endpoint: s.URL, HTTPClient: &http.Client{Transport: authTransport{s.Token, s.Headers}, CheckRedirect: noRedirect}, MaxRetries: -1}
 	}
 	session, err := mcp.NewClient(&mcp.Implementation{Name: "devops-agent", Version: "0.1"}, nil).Connect(ctx, tr, nil)
 	if err != nil {
-		return fmt.Errorf("连接失败: %s", redact(err.Error()))
+		return fmt.Errorf("连接失败: %s", redact(maskHeaders(err.Error(), s.Headers)))
 	}
 	tools, err := discover(ctx, session)
 	if err != nil {
 		session.Close()
-		return err
+		return errors.New(redact(maskHeaders(err.Error(), s.Headers)))
 	}
 	at := now()
 	if err := put(e.db, "last-connection", k, at); err != nil {
@@ -280,7 +303,7 @@ func (e *Engine) Connect(k string) error {
 		session.Close()
 		return errors.New("服务器配置已变更，请重新连接")
 	}
-	c := &connection{session: session, version: s.Version, at: at}
+	c := &connection{session: session, version: s.Version, at: at, headers: s.Headers}
 	c.tools.Store(&tools)
 	// 并发连接同一服务时后来者覆盖先来者，被覆盖的会话同样在锁外关闭。
 	e.mu.Lock()
@@ -335,23 +358,23 @@ func (e *Engine) Call(ctx context.Context, g Grant, args map[string]any) (string
 	// 刷新工具清单和发起调用都是网络往返，期间不持有 e.mu；会话被断开时调用自行失败。
 	tools, err := discover(ctx, c.session)
 	if err != nil {
-		return "", err
+		return "", errors.New(redact(maskHeaders(err.Error(), c.headers)))
 	}
 	c.tools.Store(&tools)
 	for _, t := range tools {
 		if t.Name == g.Tool && t.Hash == g.Hash {
 			r, err := c.session.CallTool(ctx, &mcp.CallToolParams{Name: g.Tool, Arguments: args})
 			if err != nil {
-				return "", err
+				return "", errors.New(redact(maskHeaders(err.Error(), c.headers)))
 			}
 			data, err := json.Marshal(r.Content)
 			if len(data) > 65536 {
 				return "", errors.New("结果超过 64 KiB")
 			}
 			if r.IsError {
-				return "", errors.New(redact(string(data)))
+				return "", errors.New(redact(maskHeaders(string(data), c.headers)))
 			}
-			return redact(string(data)), err
+			return redact(maskHeaders(string(data), c.headers)), err
 		}
 	}
 	return "", errors.New("工具定义已改变，请重新授权")

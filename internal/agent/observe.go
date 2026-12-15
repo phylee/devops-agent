@@ -12,11 +12,12 @@ import (
 	"time"
 )
 
-// Connection 是一个只读观测入口。Token 保存在本地凭据文件里，不进入 SQLite。
+// Connection 是一个只读观测入口。认证请求头和旧 Token 保存在本地凭据文件里，不进入 SQLite。
 type Connection struct {
 	ID, Name, Kind string // grafana | elasticsearch | prometheus | loki
 	URL, Token     string
-	Tenant         string `json:",omitempty" yaml:"-"`
+	Headers        map[string]string `json:",omitempty" yaml:"-"`
+	Tenant         string            `json:",omitempty" yaml:"-"`
 	Grafana        *GrafanaOptions
 	Elastic        *ElasticOptions
 }
@@ -241,6 +242,9 @@ func normalizeConnection(c *Connection) error {
 	c.Kind = strings.ToLower(strings.TrimSpace(c.Kind))
 	c.URL = strings.TrimSpace(c.URL)
 	c.Token = strings.TrimSpace(c.Token)
+	if err := validateHeaders(c.Headers, c.Token); err != nil {
+		return err
+	}
 	if c.Tenant != "" && (c.Kind != "loki" || !labelValue.MatchString(c.Tenant) || c.Tenant == "." || c.Tenant == "..") {
 		return errors.New("Loki 租户 ID 无效")
 	}
@@ -748,7 +752,7 @@ func runEvidence(ctx context.Context, conn Connection, env Environment, check Ch
 		}
 		for i := range res.Lines {
 			line := &res.Lines[i]
-			line.Line = redact(line.Line)
+			line.Line = redact(maskHeaders(line.Line, conn.Headers))
 			if conn.Token != "" {
 				line.Line = strings.ReplaceAll(line.Line, conn.Token, "[REDACTED]")
 			}
