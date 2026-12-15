@@ -1,3 +1,4 @@
+import {icon,projectNav,initAppearance} from './appearance';
 import {openInvestigation,discoverySummary} from './smart_observation';
 import {modelSettings} from './model_settings';
 import {deploymentTargets,evidenceText,type BuildDraft,type BuildSource} from "./delivery";
@@ -7,6 +8,7 @@ import {firstLine,firstUser,when,clock,statusLabel,statusClass,md,stepsHtml} fro
 import {scopedClient, StaleViewError} from "./view_scope";
 declare global { interface Window { go:any;runtime:any } }
 export {};
+initAppearance();
 let viewEpoch=0,dialogEpoch=0;
 const viewIdentity=()=>[viewEpoch,project?.Path||'',page,activeChat,newChat,showChats].join('|');
 const api=()=>scopedClient(window.go.main.App,()=>viewIdentity()+'|'+dialogEpoch+'|'+dialog().open);
@@ -24,7 +26,7 @@ const buildDrafts=new Map<string,BuildDraft>();
 const incidentDrafts=new Map<string,string>();
 let repos:Repo[]=[],active='',expanded=new Set<string>();
 let actions=new Map<string,()=>unknown>(),serial=0;
-function button(label:string,fn:()=>unknown,cls='',id=''){const k=String(++serial);const stamp=viewIdentity();actions.set(k,()=>{if(viewIdentity()!==stamp)return;return fn()});return `<button class="${cls}" data-act="${k}"${id?' id="'+id+'"':''}>${esc(label)}</button>`}
+function button(label:string,fn:()=>unknown,cls='',id='',symbol?:Parameters<typeof icon>[0]){const k=String(++serial);const stamp=viewIdentity();actions.set(k,()=>{if(viewIdentity()!==stamp)return;return fn()});return `<button class="${cls}" data-act="${k}"${id?' id="'+id+'"':''}>${symbol?icon(symbol):''}${esc(label)}</button>`}
 async function toggleFullscreen(){
  const rt=(window as any).runtime;
  try{
@@ -92,8 +94,8 @@ async function resolveRepos(){repos=storedRepos().map(path=>({path}));await Prom
 function renderRepos(){
  el('projectList').innerHTML=repos.map((r,i)=>{
   const on=r.path===active,open=expanded.has(r.path);
-  const nav='<nav class="subnav"><button data-proj="'+i+'" data-page="tasks">▤　任务工作台</button><button data-proj="'+i+'" data-page="build">⚒　构建</button><button data-proj="'+i+'" data-page="deploy">⇪　部署</button><button data-proj="'+i+'" data-page="pipeline">▷　流水线</button><button data-proj="'+i+'" data-page="ops">◎　运维</button><button data-proj="'+i+'" data-page="skills">◇　Skills</button><button data-proj="'+i+'" data-page="servers">⌘　MCP Servers</button></nav>';
-  return '<div class="repo'+(on?' active':'')+(open?' open':'')+'"><div class="repoHead"><button class="caret" data-toggle="'+i+'" aria-expanded="'+open+'" aria-label="'+(open?'收起':'展开')+'" title="'+(open?'收起':'展开')+'">'+(open?'▾':'▸')+'</button><button class="project" data-proj="'+i+'" title="'+esc(r.path)+'">'+(r.project?'⌂　'+esc(r.path.split('/').pop()):'⚠　'+esc(r.path.split('/').pop()))+'</button><button class="remove" data-remove="'+i+'" title="从列表移除" aria-label="从列表移除">×</button></div>'+(open?nav:'')+'</div>'
+  const nav=projectNav(i);
+  return '<div class="repo'+(on?' active':'')+(open?' open':'')+'"><div class="repoHead"><button class="caret" data-toggle="'+i+'" aria-expanded="'+open+'" aria-label="'+(open?'收起':'展开')+'" title="'+(open?'收起':'展开')+'">'+(open?'▾':'▸')+'</button><button class="project" data-proj="'+i+'" title="'+esc(r.path)+'">'+(r.project?icon('folder')+esc(r.path.split('/').pop()):'⚠　'+esc(r.path.split('/').pop()))+'</button><button class="remove" data-remove="'+i+'" title="从列表移除" aria-label="从列表移除">×</button></div>'+(open?nav:'')+'</div>'
  }).join('')
 }
 async function pick(){const p=await api().PickDirectory('添加项目');if(!p)return;const proj=await api().Project(p);const existing=repos.find(r=>r.path===proj.Path);if(existing){existing.project=proj;existing.error=undefined}else repos.push({path:proj.Path,project:proj});active=proj.Path;project=proj;activeChat='';newChat=false;showChats=false;expanded.add(proj.Path);saveRepos();saveExpanded();await render()}
@@ -160,11 +162,11 @@ function messageHtml(m:any,latest=false,task:any=null,index=0){
  const agent=m.Role!=='user';
  const files=agent&&m.Files?.length?(m.Recorded?changeButtons(task,index,m.Files,m.Undone):
   '<div class="changed">'+m.Files.map((path:string)=>'<span class="fileChip">'+esc(path)+'</span>').join('')+'<small>旧记录没有快照，无法查看差异或撤销</small></div>'):'';
- if(agent)return '<div class="msgRow agent"><span class="avatar" aria-hidden="true">⌁</span><div class="agentBody"><div class="msgHead"><b>Agent</b>'+(m.Regenerated?'<small>重新生成</small>':'')+'<small>'+esc(clock(m.At))+'</small></div>'+(m.StepsCount?button('查看执行过程 · '+m.StepsCount+' 步',()=>showMessageSteps(task.Project,task.ID,index)):stepsHtml(m.Steps,latest))+'<div class="md">'+md(m.Text)+'</div>'+files+'</div></div>';
+ if(agent)return '<div class="msgRow agent"><span class="avatar" aria-hidden="true">'+icon('terminal')+'</span><div class="agentBody"><div class="msgHead"><b>Agent</b>'+(m.Regenerated?'<small>重新生成</small>':'')+'<small>'+esc(clock(m.At))+'</small></div>'+(m.StepsCount?button('查看执行过程 · '+m.StepsCount+' 步',()=>showMessageSteps(task.Project,task.ID,index)):stepsHtml(m.Steps,latest))+'<div class="md">'+md(m.Text)+'</div>'+files+'</div></div>';
  return '<div class="msgRow user"><div class="msg user"><p>'+esc(m.Text)+'</p>'+files+'<div class="msgFoot"><small>'+esc(clock(m.At))+'</small></div></div></div>';
 }
-function chatEmpty(){return '<div class="chatEmpty"><h2>开始新对话</h2></div>'}
-function liveStepsHtml(steps:any[],running:boolean){const label=running?'正在执行':'执行已停止';return '<div class="msgRow agent"><span class="avatar" aria-hidden="true">⌁</span><div class="agentBody liveSteps"><div class="msgHead"><b>Agent</b><small>'+label+'</small></div>'+stepsHtml(steps,true,true,true)+(running?'<div class="liveHint"><span class="dots"><i></i><i></i><i></i></span>正在处理…</div>':'')+'</div></div>'}
+function chatEmpty(){return '<div class="chatEmpty"><div class="emptyIcon">'+icon('terminal')+'</div><h2>开始新对话</h2><p class="mono">'+icon('folder')+esc(project.Path)+'</p></div>'}
+function liveStepsHtml(steps:any[],running:boolean){const label=running?'正在执行':'执行已停止';return '<div class="msgRow agent"><span class="avatar" aria-hidden="true">'+icon('terminal')+'</span><div class="agentBody liveSteps"><div class="msgHead"><b>Agent</b><small>'+label+'</small></div>'+stepsHtml(steps,true,true,true)+(running?'<div class="liveHint"><span class="dots"><i></i><i></i><i></i></span>正在处理…</div>':'')+'</div></div>'}
 function messageRows(t:any){
  return (t.Messages||[]).map((m:any,i:number)=>messageHtml(m,false,t,(t.MessageOffset||0)+i)).join('')
 }
@@ -186,7 +188,7 @@ async function loadOlder(){
  }finally{delete marker.dataset.busy}
 }
 function liveTail(t:any){const parts:string[]=[];
- if(t.Status!=='运行中'&&t.PendingFiles?.length)parts.push(changeButtons(t,(t.MessageOffset||0)+(t.Messages||[]).length,t.PendingFiles,t.PendingUndone));const live=t.LiveSteps||[];if(live.length)parts.push(liveStepsHtml(live,t.Status==='运行中'));if(t.Status==='运行中'&&!live.length)parts.push('<div class="msgRow agent"><span class="avatar" aria-hidden="true">⌁</span><div class="typingLine"><span class="dots"><i></i><i></i><i></i></span><small>正在处理…</small></div></div>');return parts.join('')}
+ if(t.Status!=='运行中'&&t.PendingFiles?.length)parts.push(changeButtons(t,(t.MessageOffset||0)+(t.Messages||[]).length,t.PendingFiles,t.PendingUndone));const live=t.LiveSteps||[];if(live.length)parts.push(liveStepsHtml(live,t.Status==='运行中'));if(t.Status==='运行中'&&!live.length)parts.push('<div class="msgRow agent"><span class="avatar" aria-hidden="true">'+icon('terminal')+'</span><div class="typingLine"><span class="dots"><i></i><i></i><i></i></span><small>正在处理…</small></div></div>');return parts.join('')}
 function contextUsage(h:any){
  return h?.Limit?Math.min(100,Math.ceil(h.Used*100/h.Limit))+'%':''
 }
@@ -236,10 +238,10 @@ function composer(running=false,fresh=false){
  const model=chatModels.length?picker('chatModel',modelOptions(),chatModelID):button('添加提供商',()=>editModel(null));
  const path=project.Path,draft=fresh?buildDrafts.get(path):undefined;
  const attachment=draft?'<div class="actions">'+button('核对构建证据',()=>reviewEvidence(draft))+button('移除关联',()=>{buildDrafts.delete(path);return render()})+'<small>证据随消息发送给模型</small></div>':'';
- return '<div class="composer"><div class="composerBox">'+attachment+'<textarea id="goal" rows="2" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="'+(running?'等待本轮完成…':fresh?'输入消息…':'继续对话…')+'"></textarea><div class="composerBar">'+model+button('发送',sendTask,'primary send','sendBtn')+'</div></div></div>'
+ return '<div class="composer"><div class="composerBox">'+attachment+'<textarea id="goal" aria-label="对话输入" rows="2" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="'+(running?'等待本轮完成…':fresh?'描述任务或输入问题…':'继续对话…')+'"></textarea><div class="composerBar">'+model+'<span class="keyHint">Shift + Enter 换行</span>'+button('发送',sendTask,'primary send','sendBtn','send')+'</div></div></div>'
 }
 function chatHeader(){
- return header('任务工作台',button('新对话',()=>{newChat=true;activeChat='';showChats=false;archivedChats=false;taskOffset=0;return render()},'primary')+button('会话历史',()=>{showChats=true;newChat=false;archivedChats=false;taskOffset=0;return render()}))
+ return header('任务工作台',button('新对话',()=>{newChat=true;activeChat='';showChats=false;archivedChats=false;taskOffset=0;return render()},'primary','','plus')+button('会话历史',()=>{showChats=true;newChat=false;archivedChats=false;taskOffset=0;return render()},'','','history'))
 }
 function chatItem(t:any){const first=firstUser(t)||'未命名会话';const preview=t.Status==='运行中'?'Agent 正在处理…':t.Problem||t.Preview||'等待回复';return '<button class="chatItem" data-chat="'+t.ID+'"><span class="chatMain"><span class="chatHead"><b>'+esc(firstLine(first,64))+'</b><span class="pill '+statusClass(t.Status)+'">'+esc(statusLabel(t.Status))+'</span></span><span class="chatPreview">'+esc(firstLine(preview,110))+'</span><span class="chatMeta">'+esc(when(t.Updated))+' · '+t.MessageCount+' 条消息</span></span><span class="chatChevron">›</span></button>'}
 function taskListControls(){return '<div class="actions">'+button(archivedChats?'查看活跃会话':'查看归档',()=>{archivedChats=!archivedChats;taskOffset=0;activeChat='';showChats=true;newChat=false;return render()})+(taskOffset?button('上一页',()=>{taskOffset=Math.max(0,taskOffset-30);return render()}):'')+(taskHasMore?button('下一页',()=>{taskOffset+=30;return render()}):'')+'</div>'+(archivedChats?'<small>归档超过 30 天的会话会在应用启动时清理，待恢复会话除外。</small>':'')}
