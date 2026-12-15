@@ -53,6 +53,9 @@ func (e *Engine) TriggerBuild(project, ref string, inputs map[string]string) (st
 	if err != nil {
 		return "", err
 	}
+	return p.triggerBuild(ref, inputs)
+}
+func (p Platform) triggerBuild(ref string, inputs map[string]string) (string, error) {
 	if inputs == nil {
 		inputs = map[string]string{}
 	}
@@ -108,7 +111,7 @@ func (e *Engine) TriggerBuild(project, ref string, inputs map[string]string) (st
 	if !repoName.MatchString(p.Repository) || !workflowName.MatchString(p.CI.Workflow) || ref == "" {
 		return "", errors.New("请配置 GitHub 仓库、工作流文件名和分支或 Tag")
 	}
-	err = p.github(ctx, "POST", "/actions/workflows/"+url.PathEscape(p.CI.Workflow)+"/dispatches", map[string]any{"ref": ref, "inputs": inputs}, nil)
+	err := p.github(ctx, "POST", "/actions/workflows/"+url.PathEscape(p.CI.Workflow)+"/dispatches", map[string]any{"ref": ref, "inputs": inputs}, nil)
 	if err != nil {
 		return "", err
 	}
@@ -120,6 +123,9 @@ func (e *Engine) BuildRuns(project string) ([]Run, error) {
 	if err != nil {
 		return nil, err
 	}
+	return p.buildRuns()
+}
+func (p Platform) buildRuns() ([]Run, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	if p.ciProvider() == "jenkins" {
@@ -178,7 +184,7 @@ func (e *Engine) BuildRuns(project string) ([]Run, error) {
 	var data struct {
 		Runs []Run `json:"workflow_runs"`
 	}
-	err = p.github(ctx, "GET", path, nil, &data)
+	err := p.github(ctx, "GET", path, nil, &data)
 	return newestBuildRuns(data.Runs), err
 }
 

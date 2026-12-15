@@ -1,4 +1,5 @@
 import {headerEditor,initialHeaders} from './http_headers';
+import {editPipeline,pipelineTarget,type Pipeline} from './pipeline';
 import {icon,projectNav,initAppearance} from './appearance';
 import {openInvestigation,discoverySummary} from './smart_observation';
 import {modelSettings} from './model_settings';
@@ -509,8 +510,9 @@ function buildRows(rows:any[]){
  return historyTable('构建 / 分支',queueRows()+body,'暂无构建记录')
 }
 function pipelineRows(rows:any[]){
- return historyTable('流水线 / 分支',rows.map((r,i)=>{
-  const title=(r.name||r.title||r.display_name||'流水线')+' #'+(r.id??r.number??i+1);
+ return historyTable('流水线 / 分支',queueRows()+rows.map((r,i)=>{
+  const number='#'+(r.id??r.number??i+1),name=r.display_title||r.name||r.title||r.display_name;
+  const title=name===number?number:(name||'流水线')+' '+number;
   return runRow(r,title,button('查看详情',()=>modal(title,pre(JSON.stringify(r,null,2)))))
  }).join(''),'暂无流水线记录')
 }
@@ -531,8 +533,8 @@ function trackJenkins(branch:string,location:string,target=queues){
  if(Number.isSafeInteger(id)&&id>0){
   target.set(id,{id,branch,number:0,state:'排队中'});
   if(target!==queues)return id;
-  const box=el('buildRuns');
-  box.innerHTML=buildRows(historyRows);
+  const box=el(page==='build'?'buildRuns':'pipelineRuns');
+  box.innerHTML=page==='build'?buildRows(historyRows):pipelineRows(historyRows);
   pruneActions()
  }else{
   if(target!==queues)return;
@@ -549,7 +551,10 @@ async function reconcileQueues(client:any,path:string,rows:any[],seq:number){
  const matches=await Promise.all([...queues.values()].map(async q=>{
   const exact=rows.find(r=>r.queue_id===q.id);
   if(exact)return {q,item:{Run:exact,State:exact.status}};
-  try{return {q,item:await client.JenkinsQueue(path,q.id,q.branch,q.number)}}
+  try{
+   const item=currentPipeline?await client.PipelineQueue(path,currentPipeline.ID,currentPipeline.Revision,q.id,q.branch,q.number):await client.JenkinsQueue(path,q.id,q.branch,q.number);
+   return {q,item}
+  }
   catch(e){if(e instanceof StaleViewError)throw e;return {q,item:{State:'error',error:String(e)}}}
  }));
  if(seq!==historySeq)throw new StaleViewError();
@@ -584,7 +589,7 @@ async function reconcileQueues(client:any,path:string,rows:any[],seq:number){
 }
 let pendingRun:{branch:string,known:Set<string>,until:number}|undefined;
 function resetHistory(){
- clearTimeout(historyTimer);historySeq++;historyRows=[];pendingRun=undefined;queues=new Map()
+ clearTimeout(historyTimer);historySeq++;historyRows=[];pendingRun=undefined;currentPipeline=undefined;queues=new Map()
 }
 function trackSubmission(branch:string){
  pendingRun={branch,known:new Set(historyRows.map(runKey)),until:Date.now()+120000};
@@ -598,9 +603,10 @@ async function loadBuildRuns(){
  let delay=0;
  try{
   const client=scopedClient(window.go.main.App,viewIdentity);
-  const tracking=build&&queues.size>0;
+  const tracking=queues.size>0;
+  if(!build&&(!currentPipeline||currentPipeline.Kind==='http'&&currentPipeline.HTTP?.WebhookOnly))return;
   let rows:any[],historyError='';
-  try{rows=(await (build?client.BuildRuns(path):client.PipelineHistory(path)))||[]}
+  try{rows=(await (build?client.BuildRuns(path):client.PipelineRuns(path,currentPipeline!.ID,currentPipeline!.Revision)))||[]}
   catch(e){
    if(!tracking||e instanceof StaleViewError)throw e;
    historyError='历史列表暂时不可用，已单独查询队列。'+String(e);
@@ -689,42 +695,68 @@ function releaseCard(r:any){
  return historyRow(title,meta,r.State,r.Started,actions)
 
 }
+const selectedPipelines=new Map<string,string>();
+let currentPipeline:Pipeline|undefined;
 async function pipelinePage(){
- const path=project.Path,c=await api().Pipeline(path);
- const draft=()=>({TriggerURL:val('pipelineTrigger'),HistoryURL:val('pipelineHistoryURL'),Token:val('pipelineToken'),Headers:val('pipeHeaders'),Body:val('pipeBody'),SuccessPath:val('pipeSuccess').trim(),SuccessValue:val('pipeValue').trim(),ListPath:val('pipeList').trim(),StatusPath:val('pipeStatus').trim(),StatusMap:val('pipeMap')});
- const configure=()=>modal('流水线连接',
-  field('触发流水线接口（POST）','pipelineTrigger',c.TriggerURL||'')+
-  field('流水线历史列表接口（GET）','pipelineHistoryURL',c.HistoryURL||'')+
-  secret('Bearer Token（可选，两个接口共用）','pipelineToken',c.Token||'')+
-  '<details><summary>高级配置</summary>'+
-  secret('共用请求头（JSON，如 {"X-Token":"xxx"}）','pipeHeaders',c.Headers)+
-  area('触发请求体（如 {"ref":"{{branch}}"}）','pipeBody',c.Body,3)+
-  field('触发成功字段（如 data.ok）','pipeSuccess',c.SuccessPath)+field('成功值（如 true）','pipeValue',c.SuccessValue)+
-  field('历史列表路径（如 data.rows）','pipeList',c.ListPath)+field('状态字段（如 build.phase）','pipeStatus',c.StatusPath)+
-  area('状态映射（如 {"1":"queued","2":"running","3":"success","4":"failed"}）','pipeMap',c.StatusMap,2)+'</details>'+
-  '<small>远程接口使用 HTTPS。历史接口需返回 JSON 数组，或放在 data、items、list 字段中。</small><div class="actions">'+
-  probeButton(()=>api().TestPipeline(draft()),'测试历史接口')+button('保存连接',async()=>{
-   await api().SavePipeline(path,draft());
-   await done('流水线连接已保存')
-  },'primary')+'</div>'+probeResult);
+ const path=project.Path;
+ const [items,p]:[Pipeline[],any]=await Promise.all([api().Pipelines(path),api().Platform(path)]);
+ const d=items.find(v=>v.ID===selectedPipelines.get(path))||items[0];
+ currentPipeline=d;
+ const edit=(item?:Pipeline)=>editPipeline({
+  modal,button,probeButton,probeResult,
+  test:draft=>api().CheckPipeline(path,draft),
+  save:async draft=>{
+   const id=await api().SaveDefinition(path,draft);
+   selectedPipelines.set(path,id);
+   await done('流水线已保存')
+  }
+ },p,isJenkinsCI(p.CI),item);
+ const add=button('新增流水线',()=>edit(),d?'':'primary');
+ const view=el('view');
+ if(!d){
+  view.innerHTML=header('流水线')+empty('尚未添加流水线','复用项目的 Jenkins 或 GitHub Actions 连接，或使用自定义 Webhook。',add);
+  return
+ }
+ const webhook=d.Kind==='http'&&d.HTTP.WebhookOnly;
+ const useBranch=d.Kind!=='http'||!d.HTTP.Body||d.HTTP.Body.includes('{{branch}}');
+ if(d.Kind==='jenkins'){
+  const key=queueKey(path,{URL:d.Source,Job:d.Target,Multibranch:d.Multibranch});
+  queues=queuesByJob.get(key)||new Map();
+  queuesByJob.set(key,queues)
+ }
  const trigger=()=>{
   let busy=false;
-  modal('触发流水线',field('分支名（可选，留空使用服务端默认值）','pipelineBranch','')+
-   button('确认触发',async()=>{
+  const params=Object.entries(d.Inputs||{});
+  modal('触发流水线 · '+d.Name,pre(pipelineTarget(d))+
+   (useBranch?field(d.Kind==='http'?'分支名（可选）':'分支名','pipelineBranch',d.Ref):'<p>此请求模板未使用分支参数。</p>')+
+   params.map(([key,value],i)=>field(esc(key),'param'+i,value)).join('')+
+   '<div class="actions">'+button('确认触发',async()=>{
     if(busy)return;
+    const branch=useBranch?val('pipelineBranch').trim():'';
+    if(!branch&&d.Kind!=='http')throw '请输入分支名';
+    const inputs=Object.fromEntries(params.map(([key],i)=>[key,val('param'+i)]));
+    const target=queues,origin=viewIdentity(),epoch=dialogEpoch;
     busy=true;
-    const branch=val('pipelineBranch').trim();
-    try{await api().TriggerPipeline(path,branch)}
-    catch(e){busy=false;throw e}
-    notifyUser('流水线请求已受理','success');
-    dialogEpoch++;dialog().close();trackSubmission(branch)
-   },'primary'))
+    try{
+     const location=await window.go.main.App.RunPipeline(path,d.ID,d.Revision,branch,inputs);
+     const queueID=d.Kind==='jenkins'?trackJenkins(branch,location,target):null;
+     if(origin!==viewIdentity())return;
+     if(epoch===dialogEpoch&&dialog().open){dialogEpoch++;dialog().close()}
+     if(!webhook&&d.Kind!=='jenkins')trackSubmission(branch);
+     if(d.Kind!=='jenkins'||queueID)notifyUser(d.Name+' 已提交'+(queueID?'到队列 #'+queueID:''),'success')
+    }catch(e){busy=false;if(origin===viewIdentity()&&epoch===dialogEpoch)throw e}
+   },'primary')+'</div>')
  };
- const ready=c.TriggerURL&&c.HistoryURL;
- el('view').innerHTML=header('流水线',ready?button('流水线连接',configure)+button('触发流水线',trigger,'primary'):'','通过自定义接口触发流水线并查看执行记录。')+
-  (ready?'<div class="row"><h2>流水线历史</h2>'+button('刷新',loadBuildRuns)+'</div><div class="card historyPanel" id="pipelineRuns">正在读取…</div>':empty('尚未配置流水线','填写触发接口和历史列表接口后即可使用。',button('配置连接',configure,'primary')));
- if(!ready)return;
- await loadBuildRuns()
+ const remove=()=>confirmAction('删除流水线','仅移除本项目的「'+d.Name+'」配置，不会删除远端作业或历史记录。',()=>api().DeletePipeline(path,d.ID,d.Revision));
+ view.innerHTML=header('流水线',add+button('触发流水线',trigger,'primary'))+
+  '<div class="row"><div class="pipelineSelect">'+picker('activePipeline',items.map(v=>[v.ID,v.Name]),d.ID)+'</div><div class="actions">'+
+  button('编辑',()=>edit(d))+button('删除',remove,'danger')+'</div></div>'+
+  '<p class="pipelineTarget">'+esc(pipelineTarget(d))+'</p>'+
+  (webhook?empty('仅触发模式','此 Webhook 不查询执行结果。可在编辑中启用远程执行历史。'):
+   '<div class="row"><h2>流水线历史</h2>'+button('刷新',loadBuildRuns)+'</div><div class="card historyPanel" id="pipelineRuns">正在读取…</div>');
+ hydratePickers(view);
+ el('activePipeline').onchange=()=>{selectedPipelines.set(path,val('activePipeline'));render().catch(report)};
+ if(!webhook)await loadBuildRuns()
 }
 async function deployPage(){const projectPath=project?.Path;
  const p=await api().Platform(projectPath);const releases=await api().Releases(projectPath);

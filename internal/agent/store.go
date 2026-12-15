@@ -23,6 +23,7 @@ type Engine struct {
 	db             *sql.DB
 	Dir            string
 	mu             sync.Mutex
+	pipelineMu     sync.Mutex
 	platformMu     sync.Mutex
 	tokenMu        sync.Mutex
 	fileLocks      sync.Map

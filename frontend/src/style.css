@@ -397,6 +397,13 @@ button.quiet:hover,button.fileChip:hover{background:var(--hover)}
 #notice{box-shadow:var(--shadow)}
 @media(max-width:960px){.composerBar .keyHint{display:none}}
 
+.pipelineSelect{flex:1;min-width:200px;max-width:440px}
+.pipelineSelect .pickerButton{font-weight:600}
+.pipelineSelect .pickerOption,#pipeCI small{overflow-wrap:anywhere}
+#pipeParams .fieldRow{margin-bottom:var(--label-gap)}
+#pipeCI small{display:block;margin-top:var(--label-gap)}
+.pipelineTarget{overflow-wrap:anywhere;font-size:13px;margin:10px 0 var(--section-gap)}
+
 .headerEditor{margin-top:var(--field-gap)}
 .headerEditor b{font-size:13px;font-weight:500;color:var(--secondary)}
 .headerEditor small{display:block;margin-top:var(--label-gap);overflow-wrap:anywhere}
@@ -404,4 +411,7 @@ button.quiet:hover,button.fileChip:hover{background:var(--hover)}
 .headerRow{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr) auto auto;gap:8px;margin-top:var(--label-gap);align-items:center}
 .headerRow input{font:13px/1.6 var(--mono);min-width:0}
 .headerRow button,.addHeader{padding:6px 10px}
+#pipeHistoryFields>.tick{margin-bottom:var(--field-gap)}
 #http+button{margin-top:var(--field-gap)}
+#pipeHistoryFields small[hidden]{display:none}
+#pipeHistoryHeaders small{color:var(--muted)}

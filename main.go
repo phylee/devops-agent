@@ -81,11 +81,10 @@ func main() {
 	}
 }
 
-func (a *App) Platform(p string) (agent.Platform, error)            { return a.core.Platform(p) }
-func (a *App) SuggestedPlatform(p string) (agent.Platform, error)   { return agent.SuggestedPlatform(p) }
-func (a *App) TestCI(in agent.CIDraft) (string, error)              { return agent.TestCI(in) }
-func (a *App) TestPipeline(in agent.PipelineConfig) (string, error) { return agent.TestPipeline(in) }
-func (a *App) SaveCI(p string, c agent.CIDraft) error               { return a.core.SaveCI(p, c) }
+func (a *App) Platform(p string) (agent.Platform, error)          { return a.core.Platform(p) }
+func (a *App) SuggestedPlatform(p string) (agent.Platform, error) { return agent.SuggestedPlatform(p) }
+func (a *App) TestCI(in agent.CIDraft) (string, error)            { return agent.TestCI(in) }
+func (a *App) SaveCI(p string, c agent.CIDraft) error             { return a.core.SaveCI(p, c) }
 func (a *App) SaveDeployment(p, revision, old string, env agent.Environment) error {
 	return a.core.SaveDeployment(p, revision, old, env)
 }
@@ -178,11 +177,6 @@ func (a *App) ArchiveTask(p, id string, archived bool) error {
 }
 func (a *App) DeleteTask(p, id string) error { return a.core.DeleteTask(p, id) }
 
-func (a *App) Pipeline(p string) (agent.PipelineConfig, error)     { return a.core.Pipeline(p) }
-func (a *App) SavePipeline(p string, c agent.PipelineConfig) error { return a.core.SavePipeline(p, c) }
-func (a *App) TriggerPipeline(p, branch string) error              { return a.core.TriggerPipeline(p, branch) }
-func (a *App) PipelineHistory(p string) ([]map[string]any, error)  { return a.core.PipelineHistory(p) }
-
 func (a *App) SendWithModel(k, text, modelID string) error {
 	return a.core.SendWithModel(k, text, modelID)
 }
@@ -196,3 +190,19 @@ func (a *App) SaveProvider(source, endpoint, key string, names []string, default
 	return a.core.ConfigureProvider(source, endpoint, key, names, defaultName, name, network)
 }
 func (a *App) RemoveProvider(source string) error { return a.core.RemoveProvider(source) }
+
+func (a *App) Pipelines(p string) ([]agent.PipelineDefinition, error) { return a.core.Pipelines(p) }
+func (a *App) SaveDefinition(p string, d agent.PipelineDefinition) (string, error) {
+	return a.core.SaveDefinition(p, d)
+}
+func (a *App) DeletePipeline(p, key, rev string) error { return a.core.DeletePipeline(p, key, rev) }
+func (a *App) CheckPipeline(p string, d agent.PipelineDefinition) (string, error) {
+	return a.core.CheckPipeline(p, d)
+}
+func (a *App) RunPipeline(p, key, rev, branch string, inputs map[string]string) (string, error) {
+	return a.core.RunPipeline(p, key, rev, branch, inputs)
+}
+func (a *App) PipelineRuns(p, key, rev string) (any, error) { return a.core.PipelineRuns(p, key, rev) }
+func (a *App) PipelineQueue(p, key, rev string, q int64, branch string, n int64) (agent.JenkinsQueueItem, error) {
+	return a.core.PipelineQueue(p, key, rev, q, branch, n)
+}

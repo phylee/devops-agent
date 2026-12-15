@@ -6,11 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"golang.org/x/net/http/httpguts"
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -18,6 +16,9 @@ import (
 )
 
 type PipelineConfig struct {
+	WebhookOnly                                                               bool
+	HistoryHeaders                                                            string
+	inputs                                                                    map[string]string
 	TriggerURL, HistoryURL, Token                                             string
 	Headers, Body, SuccessPath, SuccessValue, ListPath, StatusPath, StatusMap string
 }
@@ -26,23 +27,14 @@ func (e *Engine) pipelineFile(project string) string {
 	return filepath.Join(e.Dir, "config", fmt.Sprintf("pipeline-%x.json", sha256.Sum256([]byte(project))))
 }
 
-func (e *Engine) Pipeline(project string) (PipelineConfig, error) {
-	var c PipelineConfig
-	b, err := os.ReadFile(e.pipelineFile(project))
-	if errors.Is(err, os.ErrNotExist) {
-		return c, nil
-	}
-	if err != nil {
-		return c, err
-	}
-	err = json.Unmarshal(b, &c)
-	return c, err
-}
-
 func (c PipelineConfig) validate() error {
-	for _, raw := range []string{c.TriggerURL, c.HistoryURL} {
+	urls := []string{c.TriggerURL}
+	if !c.WebhookOnly {
+		urls = append(urls, c.HistoryURL)
+	}
+	for _, raw := range urls {
 		if raw == "" {
-			return errors.New("请填写触发流水线和流水线历史列表两个接口")
+			return errors.New("请填写所选模式需要的接口地址")
 		}
 		u, err := url.Parse(raw)
 		if err != nil {
@@ -59,7 +51,10 @@ func (c PipelineConfig) validate() error {
 	if (c.SuccessPath == "") != (c.SuccessValue == "") {
 		return errors.New("触发成功字段和值需同时填写")
 	}
-	if _, err := c.headers(); err != nil {
+	if _, err := c.headers(false); err != nil {
+		return err
+	}
+	if _, err := c.headers(true); err != nil {
 		return err
 	}
 	if _, err := c.payload(""); err != nil {
@@ -74,14 +69,6 @@ func (c *PipelineConfig) trim() {
 	c.HistoryURL = strings.TrimSpace(c.HistoryURL)
 	c.Token = strings.TrimSpace(c.Token)
 }
-func (e *Engine) SavePipeline(project string, c PipelineConfig) error {
-	c.trim()
-	if err := c.validate(); err != nil {
-		return err
-	}
-	return writePrivateJSON(e.pipelineFile(project), c)
-}
-
 func (c PipelineConfig) request(method, branch string) ([]byte, error) {
 	if err := c.validate(); err != nil {
 		return nil, err
@@ -103,10 +90,10 @@ func (c PipelineConfig) request(method, branch string) ([]byte, error) {
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
-	if c.Token != "" {
-		req.Header.Set("Authorization", "Bearer "+c.Token)
+	headers, err := c.headers(method == http.MethodGet)
+	if err != nil {
+		return nil, err
 	}
-	headers, _ := c.headers()
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
@@ -152,23 +139,10 @@ func (c PipelineConfig) request(method, branch string) ([]byte, error) {
 	return b, nil
 }
 
-func (e *Engine) TriggerPipeline(project, branch string) error {
-	c, err := e.Pipeline(project)
-	if err != nil {
-		return err
-	}
-	_, err = c.request(http.MethodPost, branch)
-	return err
-}
-
-func (e *Engine) PipelineHistory(project string) ([]map[string]any, error) {
-	c, err := e.Pipeline(project)
-	if err != nil {
-		return nil, err
-	}
-	return c.history()
-}
 func (c PipelineConfig) history() ([]map[string]any, error) {
+	if c.WebhookOnly {
+		return nil, errors.New("Webhook 未配置历史查询")
+	}
 	b, err := c.request(http.MethodGet, "")
 	if err != nil {
 		return nil, err
@@ -242,36 +216,43 @@ func parseMap(s string) (map[string]string, error) {
 	}
 	return m, nil
 }
-func (c PipelineConfig) headers() (map[string]string, error) {
-	h, err := parseMap(c.Headers)
+
+// An explicit history override replaces all shared credentials, including legacy tokens.
+func (c PipelineConfig) headers(history bool) (map[string]string, error) {
+	raw, token := c.Headers, c.Token
+	if history && c.HistoryHeaders != "" {
+		raw, token = c.HistoryHeaders, ""
+	}
+	h, err := parseMap(raw)
 	if err != nil {
 		return nil, err
 	}
-	for k, v := range h {
-		switch http.CanonicalHeaderKey(k) {
-		case "Host", "Transfer-Encoding", "Content-Length", "Connection", "Cookie":
-			return nil, errors.New("不支持该请求头")
-		case "Authorization":
-			if c.Token != "" {
-				return nil, errors.New("请勿重复配置认证头")
-			}
-		}
-		if !httpguts.ValidHeaderFieldName(k) || !httpguts.ValidHeaderFieldValue(v) {
-			return nil, errors.New("请求头格式无效")
-		}
+	if err = validateHeaders(h, token); err != nil {
+		return nil, err
+	}
+	if token != "" {
+		h["Authorization"] = "Bearer " + token
 	}
 	return h, nil
 }
 func (c PipelineConfig) payload(branch string) ([]byte, error) {
 	if c.Body == "" {
 		params := map[string]string{}
+		for k, v := range c.inputs {
+			params[k] = v
+		}
 		if branch != "" {
 			params["branch"] = branch
 		}
 		return json.Marshal(params)
 	}
 	quoted, _ := json.Marshal(branch)
-	b := []byte(strings.ReplaceAll(c.Body, "{{branch}}", string(quoted[1:len(quoted)-1])))
+	pairs := []string{"{{branch}}", string(quoted[1 : len(quoted)-1])}
+	for k, v := range c.inputs {
+		q, _ := json.Marshal(v)
+		pairs = append(pairs, "{{"+k+"}}", string(q[1:len(q)-1]))
+	}
+	b := []byte(strings.NewReplacer(pairs...).Replace(c.Body))
 	var obj map[string]json.RawMessage
 	if json.Unmarshal(b, &obj) != nil || obj == nil {
 		return nil, errors.New("触发模板需为 JSON 对象，分支占位符放在字符串内")

@@ -37,6 +37,10 @@ func (e *Engine) JenkinsQueue(project string, queueID int64, branch string, numb
 	if err != nil {
 		return item, err
 	}
+	return p.jenkinsQueue(queueID, branch, number)
+}
+func (p Platform) jenkinsQueue(queueID int64, branch string, number int64) (JenkinsQueueItem, error) {
+	var item JenkinsQueueItem
 	if queueID <= 0 || number < 0 || p.ciProvider() != "jenkins" || !validJobPath(p.CI.Job) {
 		return item, errors.New("Jenkins 队列或作业无效")
 	}

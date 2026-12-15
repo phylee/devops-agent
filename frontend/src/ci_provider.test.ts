@@ -119,11 +119,21 @@ test('CI connection switches to Jenkins and saves the Jenkins fields',async()=>{
   await timers.get(10000)!();
   expect(node('notice').textContent).toContain('队列 #80 → 构建 #204 · 成功');
   expect(timers.size).toBe(0);
-  (api as any).Pipeline=async()=>({TriggerURL:'https://example.org/start',HistoryURL:'https://example.org/list'});
-  (api as any).PipelineHistory=async()=>[{id:12,status:'running',name:'demo'}];
+  (api as any).Pipelines=async()=>[
+   {ID:'p1',Revision:'v1',Name:'发布',Kind:'http',HTTP:{TriggerURL:'https://example.org/start',HistoryURL:'https://example.org/list'}},
+   {ID:'p2',Revision:'v2',Name:'通知',Kind:'http',HTTP:{WebhookOnly:true,TriggerURL:'https://example.org/hook'}}
+  ];
+  (api as any).PipelineRuns=async(...args:string[])=>{
+   expect(args).toEqual(['A','p1','v1']);
+   return [{id:12,status:'running',name:'demo'}]
+  };
   await h.openPage(0,'pipeline');
   expect(node('pipelineRuns').innerHTML).toContain('demo');
   expect(timers.has(10000)).toBe(true);
+  node('activePipeline').value='p2';node('activePipeline').onchange();
+  await new Promise(resolve=>setTimeout(resolve,0));
+  expect(node('view').innerHTML).toContain('仅触发模式');
+  expect(timers.size).toBe(0);
   await h.openPage(0,'deploy');expect(timers.size).toBe(0);
 
   // Walk the actual button handlers. No build or deployment may start on preview.
