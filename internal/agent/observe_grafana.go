@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"devops-agent/internal/httpclient"
 )
 
 func (c Connection) grafanaDatasource(uid string) (GrafanaDatasource, error) {
@@ -88,7 +90,7 @@ func (c Connection) grafanaQuery(ctx context.Context, ds GrafanaDatasource, expr
 	out := []grafanaFrame{}
 	for _, r := range res.Results {
 		if r.Error != "" {
-			return nil, errors.New(maskHeaders(r.Error, headers))
+			return nil, errors.New(httpclient.MaskHeaders(r.Error, headers))
 		}
 		out = append(out, r.Frames...)
 	}

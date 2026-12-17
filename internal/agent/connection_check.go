@@ -8,6 +8,8 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"devops-agent/internal/credential"
 )
 
 // Checks operate on a copy of the draft. Never dispatch or persist a job.
@@ -22,7 +24,7 @@ func TestCI(in CIDraft) (string, error) {
 		if p.CI.Workflow == "" {
 			return "", errors.New("请填写 GitHub 工作流文件名")
 		}
-		if err := validSecret(p.GitHubToken); err != nil {
+		if err := credential.ValidSecret(p.GitHubToken); err != nil {
 			return "", err
 		}
 		var workflow struct{ State string }
@@ -34,7 +36,7 @@ func TestCI(in CIDraft) (string, error) {
 		}
 		return "工作流可读且已启用。未测试触发权限。", nil
 	}
-	if err := validSecret(p.CI.Token); err != nil {
+	if err := credential.ValidSecret(p.CI.Token); err != nil {
 		return "", err
 	}
 	c, err := p.jenkins()

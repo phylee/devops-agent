@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+
+	"devops-agent/internal/workspace"
 )
 
 func engine(t *testing.T) *Engine {
@@ -26,7 +28,7 @@ func fixture(t *testing.T) string {
 	p := t.TempDir()
 	cmd := func(args ...string) {
 		t.Helper()
-		if _, err := git(context.Background(), p, nil, args...); err != nil {
+		if _, err := workspace.Git(context.Background(), p, nil, args...); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+
+	"devops-agent/internal/credential"
 )
 
 func (c *jenkinsClient) failedStages(ctx context.Context, buildURL string) []string {
@@ -46,7 +48,7 @@ func (c *jenkinsClient) consoleError(ctx context.Context, buildURL string) (stri
 		lower := strings.ToLower(s)
 		for _, marker := range jenkinsFailureMarkers {
 			if strings.Contains(lower, marker) {
-				s = strings.TrimSpace(redact(s))
+				s = strings.TrimSpace(credential.Redact(s))
 				if s != "" {
 					return s[:min(len(s), 1024)], nil
 				}

@@ -8,6 +8,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"devops-agent/internal/httpclient"
 )
 
 // GitHub returns a short-lived signed download URL for job logs. Follow it
@@ -22,7 +24,7 @@ func (p Platform) jobLog(ctx context.Context, id int64) (string, error) {
 	if v != "" {
 		req.Header.Set("Authorization", "Bearer "+v)
 	}
-	client := http.Client{Timeout: 15 * time.Second, CheckRedirect: noRedirect}
+	client := http.Client{Timeout: 15 * time.Second, CheckRedirect: httpclient.NoRedirect}
 	res, err := client.Do(req)
 	if err != nil {
 		return "", err

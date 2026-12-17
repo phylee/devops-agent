@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"devops-agent/internal/httpclient"
 )
 
 func normalizeConnection(c *Connection) error {
@@ -14,7 +16,7 @@ func normalizeConnection(c *Connection) error {
 	c.Kind = strings.ToLower(strings.TrimSpace(c.Kind))
 	c.URL = strings.TrimSpace(c.URL)
 	c.Token = strings.TrimSpace(c.Token)
-	if err := validateHeaders(c.Headers, c.Token); err != nil {
+	if err := httpclient.ValidateHeaders(c.Headers, c.Token); err != nil {
 		return err
 	}
 	if c.Tenant != "" && (c.Kind != "loki" || !labelValue.MatchString(c.Tenant) || c.Tenant == "." || c.Tenant == "..") {
@@ -40,7 +42,7 @@ func normalizeConnection(c *Connection) error {
 	if c.URL == "" {
 		return fmt.Errorf("连接 %s 缺少地址", c.ID)
 	}
-	if err := validateEndpoint(c.URL); err != nil {
+	if err := httpclient.ValidateEndpoint(c.URL); err != nil {
 		return fmt.Errorf("连接 %s: %w", c.ID, err)
 	}
 	switch c.Kind {

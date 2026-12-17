@@ -18,6 +18,8 @@ import (
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/restmapper"
 	"k8s.io/client-go/tools/clientcmd"
+
+	"devops-agent/internal/identity"
 )
 
 // KubeInfo 是“测试连接”返回的只读信息，不包含任何凭据。
@@ -152,7 +154,7 @@ func (p Platform) kubeClientFor(env Environment) (*kubeClient, error) {
 		}
 		cfg.CAFile = ""
 	}
-	identity := hashValue([]any{contextName, cfg.Host, namespace, cfg.ServerName, cfg.Insecure, digest(cfg.CAData)})
+	identity := hashValue([]any{contextName, cfg.Host, namespace, cfg.ServerName, cfg.Insecure, identity.Digest(cfg.CAData)})
 	typed, err := kubernetes.NewForConfig(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("创建 Kubernetes 客户端: %w", err)

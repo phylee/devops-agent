@@ -14,13 +14,15 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/client-go/dynamic"
+
+	"devops-agent/internal/workspace"
 )
 
 // buildManifestPlan 从当前 YAML 构建计划并保留内容快照。Git 提交号仅用于追溯。
 func buildManifestPlan(project string, env Environment, image string) (manifestPlan, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	commit, _ := git(ctx, project, nil, "rev-parse", "HEAD")
+	commit, _ := workspace.Git(ctx, project, nil, "rev-parse", "HEAD")
 	root, err := os.OpenRoot(project)
 	if err != nil {
 		return manifestPlan{}, err
@@ -52,10 +54,10 @@ func buildManifestPlanAt(project string, manifests []string, commit string, env 
 	defer cancel()
 	files := make([]manifestFile, 0, len(manifests))
 	for _, rel := range manifests {
-		if !safePath(rel) || (strings.ToLower(filepath.Ext(rel)) != ".yaml" && strings.ToLower(filepath.Ext(rel)) != ".yml") {
+		if !workspace.SafePath(rel) || (strings.ToLower(filepath.Ext(rel)) != ".yaml" && strings.ToLower(filepath.Ext(rel)) != ".yml") {
 			return manifestPlan{}, fmt.Errorf("发布记录中的清单路径无效: %s", rel)
 		}
-		b, err := git(ctx, project, nil, "show", commit+":"+rel)
+		b, err := workspace.Git(ctx, project, nil, "show", commit+":"+rel)
 		if err != nil {
 			return manifestPlan{}, fmt.Errorf("读取提交 %s 中的清单 %s: %w", commit[:8], rel, err)
 		}

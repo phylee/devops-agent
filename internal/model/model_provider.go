@@ -1,4 +1,4 @@
-package agent
+package model
 
 import (
 	"encoding/json"
@@ -7,6 +7,10 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"devops-agent/internal/credential"
+	"devops-agent/internal/httpclient"
+	"devops-agent/internal/identity"
 )
 
 type ModelProvider struct {
@@ -18,11 +22,11 @@ type ModelProvider struct {
 
 type providerKey struct{ endpoint, key string }
 
-func (m storedModel) provider() providerKey {
+func (m StoredModel) provider() providerKey {
 	return providerKey{strings.TrimRight(m.Endpoint, "/"), m.APIKey}
 }
 
-func (e *Engine) ModelProviders() ([]ModelProvider, error) {
+func (e *Service) ModelProviders() ([]ModelProvider, error) {
 	f, err := e.readModels()
 	if err != nil {
 		return nil, err
@@ -42,33 +46,33 @@ func (e *Engine) ModelProviders() ([]ModelProvider, error) {
 	return out, nil
 }
 
-func (e *Engine) SaveProvider(source, endpoint, key string, names []string, defaultName string) error {
+func (e *Service) SaveProvider(source, endpoint, key string, names []string, defaultName string) error {
 	if len(names) == 0 {
 		return errors.New("请至少选择一个模型")
 	}
 	return e.SaveNamedProvider(source, endpoint, key, names, defaultName, "")
 }
-func (e *Engine) RemoveProvider(source string) error {
+func (e *Service) RemoveProvider(source string) error {
 	if source == "" {
 		return errors.New("请选择提供商")
 	}
 	return e.updateProvider(source, "", "", nil, "", "", ProviderNetwork{})
 }
 
-func (e *Engine) SaveNamedProvider(source, endpoint, key string, names []string, defaultName, providerName string) error {
+func (e *Service) SaveNamedProvider(source, endpoint, key string, names []string, defaultName, providerName string) error {
 	return e.ConfigureProvider(source, endpoint, key, names, defaultName, providerName, ProviderNetwork{})
 }
-func (e *Engine) ConfigureProvider(source, endpoint, key string, names []string, defaultName, providerName string, net ProviderNetwork) error {
+func (e *Service) ConfigureProvider(source, endpoint, key string, names []string, defaultName, providerName string, net ProviderNetwork) error {
 	if len(names) == 0 {
 		return errors.New("请至少选择一个模型")
 	}
 	net.Proxy = strings.TrimSpace(net.Proxy)
-	if _, err := net.client(time.Minute); err != nil {
+	if _, err := net.Client(time.Minute); err != nil {
 		return err
 	}
 	return e.updateProvider(source, endpoint, key, names, defaultName, providerName, net)
 }
-func (e *Engine) updateProvider(source, endpoint, key string, names []string, defaultName, providerName string, net ProviderNetwork) error {
+func (e *Service) updateProvider(source, endpoint, key string, names []string, defaultName, providerName string, net ProviderNetwork) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	f, err := e.readModels()
@@ -76,7 +80,7 @@ func (e *Engine) updateProvider(source, endpoint, key string, names []string, de
 		return err
 	}
 	providerName = strings.TrimSpace(providerName)
-	providerID := id()
+	providerID := identity.NewID()
 	var old providerKey
 	if source != "" {
 		found := false
@@ -95,7 +99,7 @@ func (e *Engine) updateProvider(source, endpoint, key string, names []string, de
 	endpoint = strings.TrimSpace(endpoint)
 	key = strings.TrimSpace(key)
 	if len(names) > 0 {
-		if err := validateEndpoint(endpoint); err != nil {
+		if err := httpclient.ValidateEndpoint(endpoint); err != nil {
 			return err
 		}
 		if key == "" && old.key != "" {
@@ -120,7 +124,7 @@ func (e *Engine) updateProvider(source, endpoint, key string, names []string, de
 	if defaultName != "" && !selected[defaultName] {
 		return errors.New("默认模型必须在所选模型中")
 	}
-	kept := []storedModel{}
+	kept := []StoredModel{}
 	active := false
 	for _, m := range f.Models {
 		if source != "" && m.provider() == old {
@@ -143,7 +147,7 @@ func (e *Engine) updateProvider(source, endpoint, key string, names []string, de
 			continue
 		}
 		delete(selected, name)
-		kept = append(kept, storedModel{Network: net, ProviderID: providerID, ProviderName: providerName, ID: id(), Name: name, Model: name, Endpoint: endpoint, APIKey: key})
+		kept = append(kept, StoredModel{Network: net, ProviderID: providerID, ProviderName: providerName, ID: identity.NewID(), Name: name, Model: name, Endpoint: endpoint, APIKey: key})
 	}
 	if defaultName != "" {
 		for _, m := range kept {
@@ -177,32 +181,32 @@ type providerFile struct {
 	Providers []providerRecord `json:"providers"`
 }
 
-func decodeModels(b []byte) (modelsFile, error) {
+func decodeModels(b []byte) (ModelsFile, error) {
 	var disk providerFile
-	var f modelsFile
+	var f ModelsFile
 	if json.Unmarshal(b, &disk) != nil {
 		return f, errors.New("模型配置文件格式错误")
 	}
 	if disk.Providers == nil {
 		if json.Unmarshal(b, &f) != nil {
-			return modelsFile{}, errors.New("旧模型配置文件格式错误")
+			return ModelsFile{}, errors.New("旧模型配置文件格式错误")
 		}
 		return f, nil
 	}
 	f.Active, f.MaxSteps = disk.Active, disk.MaxSteps
 	for _, p := range disk.Providers {
 		if p.ID == "" {
-			return modelsFile{}, errors.New("提供商缺少 ID")
+			return ModelsFile{}, errors.New("提供商缺少 ID")
 		}
 		for _, m := range p.Models {
-			f.Models = append(f.Models, storedModel{Network: p.Network, ID: m.ID, Name: m.Name, Model: m.Model, ProviderName: p.Name, ProviderID: p.ID, Endpoint: p.Endpoint, APIKey: p.APIKey})
+			f.Models = append(f.Models, StoredModel{Network: p.Network, ID: m.ID, Name: m.Name, Model: m.Model, ProviderName: p.Name, ProviderID: p.ID, Endpoint: p.Endpoint, APIKey: p.APIKey})
 		}
 	}
 	return f, nil
 }
 
 // Keep the flat legacy API in memory only. A provider owns one credential on disk.
-func (e *Engine) writeModels(f modelsFile) error {
+func (e *Service) writeModels(f ModelsFile) error {
 	disk := providerFile{Active: f.Active, MaxSteps: f.MaxSteps, Providers: []providerRecord{}}
 	groups := map[providerKey]int{}
 	for _, m := range f.Models {
@@ -211,7 +215,7 @@ func (e *Engine) writeModels(f modelsFile) error {
 		if !ok {
 			i = len(disk.Providers)
 			groups[k] = i
-			disk.Providers = append(disk.Providers, providerRecord{ID: id(), Endpoint: m.Endpoint, APIKey: m.APIKey})
+			disk.Providers = append(disk.Providers, providerRecord{ID: identity.NewID(), Endpoint: m.Endpoint, APIKey: m.APIKey})
 		}
 		p := &disk.Providers[i]
 		if m.ProviderID != "" {
@@ -219,7 +223,7 @@ func (e *Engine) writeModels(f modelsFile) error {
 		}
 		p.Models = append(p.Models, providerModel{ID: m.ID, Name: m.Name, Model: m.Model})
 	}
-	return writePrivateJSON(e.modelsPath(), disk)
+	return credential.WritePrivateJSON(e.ModelsPath(), disk)
 }
 
 type ProviderNetwork struct {
@@ -227,14 +231,14 @@ type ProviderNetwork struct {
 	TimeoutSeconds int
 }
 
-func (n ProviderNetwork) client(fallback time.Duration) (*http.Client, error) {
+func (n ProviderNetwork) Client(fallback time.Duration) (*http.Client, error) {
 	if n.TimeoutSeconds < 0 || n.TimeoutSeconds > 1800 {
 		return nil, errors.New("超时应为 1–1800 秒，留空使用默认值")
 	}
 	if n.TimeoutSeconds > 0 {
 		fallback = time.Duration(n.TimeoutSeconds) * time.Second
 	}
-	client := &http.Client{Timeout: fallback, CheckRedirect: noRedirect}
+	client := &http.Client{Timeout: fallback, CheckRedirect: httpclient.NoRedirect}
 	if raw := strings.TrimSpace(n.Proxy); raw != "" {
 		u, err := url.Parse(raw)
 		if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || u.Path != "" && u.Path != "/" || u.Scheme != "http" && u.Scheme != "https" && u.Scheme != "socks5" {

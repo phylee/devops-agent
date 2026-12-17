@@ -6,6 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"devops-agent/internal/credential"
+	"devops-agent/internal/identity"
 )
 
 func (e *Engine) approveKubeRelease(probe Release) error {
@@ -95,7 +98,7 @@ func (e *Engine) approveKubeRelease(probe Release) error {
 		}
 	}
 	r.State = "待核对"
-	r.Started = now()
+	r.Started = identity.Now()
 	b, _ := json.Marshal(r)
 	res, err := e.db.Exec(`UPDATE objects SET data=? WHERE kind='release' AND id=? AND json_extract(data,'$.State')='待授权' AND json_extract(data,'$.Expires')>?`, string(b), r.ID, time.Now().UTC().Format(time.RFC3339))
 	if err != nil {
@@ -109,7 +112,7 @@ func (e *Engine) approveKubeRelease(probe Release) error {
 		err = k.applyManifestPlanTracked(ctx, env, plan, false, func(i int, state string, cause error) error {
 			r.Resources[i].State = state
 			if cause != nil {
-				r.Resources[i].Problem = redact(cause.Error())
+				r.Resources[i].Problem = credential.Redact(cause.Error())
 			}
 			return put(e.db, "release", r.ID, r)
 		})
@@ -117,7 +120,7 @@ func (e *Engine) approveKubeRelease(probe Release) error {
 		err = k.setImage(ctx, env, r.Image, r.ID)
 	}
 	if err != nil {
-		r.State, r.Problem = "待核对", redact(err.Error())
+		r.State, r.Problem = "待核对", credential.Redact(err.Error())
 		if r.Mode == "清单" {
 			r.State = "部分完成"
 		}
@@ -125,7 +128,7 @@ func (e *Engine) approveKubeRelease(probe Release) error {
 		return fmt.Errorf("执行结果待核对: %w", err)
 	}
 	r.State, r.Problem = "执行中", ""
-	r.AppliedAt = now()
+	r.AppliedAt = identity.Now()
 	if manifest {
 		if latest := k.workloadStatuses(ctx, r.Targets); len(latest) > 0 {
 			r.Rollout = latest[0]

@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"sync"
 	"time"
+
+	"devops-agent/internal/identity"
 )
 
 func (e *Engine) Investigate(project, name string) (Incident, error) {
@@ -120,7 +122,7 @@ func (e *Engine) collectIncident(ctx context.Context, project string, env Enviro
 		verdict = "recovered"
 	}
 	incident := Incident{
-		ID: id(), Project: project, Environment: env.Name, Service: env.Service,
+		ID: identity.NewID(), Project: project, Environment: env.Name, Service: env.Service,
 		Started: at.Format(time.RFC3339), Finished: time.Now().UTC().Format(time.RFC3339),
 		WindowMinutes: env.WindowMinutes, Verdict: verdict,
 		Findings: findings, Evidence: evs, NextChecks: nextChecks(checks, evs, bases, degraded, missing, recovered),

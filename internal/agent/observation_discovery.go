@@ -8,6 +8,8 @@ import (
 	"net/url"
 	"sort"
 	"strings"
+
+	"devops-agent/internal/textutil"
 )
 
 // Discovery exposes only query metadata. Never return datasource URLs or credentials.
@@ -58,7 +60,7 @@ func discoverObservation(ctx context.Context, c Connection) (ObservationDiscover
 				out.Warnings = append(out.Warnings, "仅显示前 12 个可用数据源")
 				break
 			}
-			out.Sources = append(out.Sources, ObservationSource{Kind: ds.Type, UID: ds.UID, Name: cutText(ds.Name, 160)})
+			out.Sources = append(out.Sources, ObservationSource{Kind: ds.Type, UID: ds.UID, Name: textutil.CutText(ds.Name, 160)})
 		}
 	case "elasticsearch":
 		return discoverIndices(ctx, c)

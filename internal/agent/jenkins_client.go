@@ -12,6 +12,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"devops-agent/internal/credential"
+	"devops-agent/internal/httpclient"
 )
 
 func (p Platform) jenkins() (*jenkinsClient, error) {
@@ -19,7 +22,7 @@ func (p Platform) jenkins() (*jenkinsClient, error) {
 	if base == "" {
 		return nil, errors.New("请先登记 Jenkins 地址")
 	}
-	if err := validateEndpoint(base); err != nil {
+	if err := httpclient.ValidateEndpoint(base); err != nil {
 		return nil, err
 	}
 	return &jenkinsClient{base: base, user: p.CI.User, token: p.CI.Token}, nil
@@ -91,7 +94,7 @@ func (c *jenkinsClient) do(ctx context.Context, method, endpoint string, body []
 	if method != "GET" && c.crumb != "" {
 		req.Header.Set(c.crumbField, c.crumb)
 	}
-	return (&http.Client{Timeout: 25 * time.Second, CheckRedirect: noRedirect}).Do(req)
+	return (&http.Client{Timeout: 25 * time.Second, CheckRedirect: httpclient.NoRedirect}).Do(req)
 }
 func (c *jenkinsClient) getJSON(ctx context.Context, endpoint string, out any) error {
 	res, err := c.do(ctx, "GET", endpoint, nil)
@@ -134,7 +137,7 @@ func (c *jenkinsClient) post(ctx context.Context, endpoint string) (*http.Respon
 	if res.StatusCode < 200 || res.StatusCode >= 400 {
 		defer res.Body.Close()
 		b, _ := io.ReadAll(io.LimitReader(res.Body, 2048))
-		if msg := strings.TrimSpace(redact(string(b))); msg != "" {
+		if msg := strings.TrimSpace(credential.Redact(string(b))); msg != "" {
 			return nil, fmt.Errorf("Jenkins 返回 HTTP %d：%s", res.StatusCode, msg)
 		}
 		return nil, fmt.Errorf("Jenkins 返回 HTTP %d", res.StatusCode)

@@ -1,4 +1,4 @@
-package agent
+package model
 
 import (
 	"encoding/json"
@@ -6,11 +6,13 @@ import (
 	"os"
 	"path/filepath"
 	"time"
+
+	"devops-agent/internal/identity"
 )
 
 // migrateModels 把旧版单模型配置或按项目保存的模型配置迁移成模型列表。
-func (e *Engine) migrateModels() error {
-	if b, err := os.ReadFile(e.modelsPath()); !errors.Is(err, os.ErrNotExist) {
+func (e *Service) MigrateModels() error {
+	if b, err := os.ReadFile(e.ModelsPath()); !errors.Is(err, os.ErrNotExist) {
 		if err != nil {
 			return err
 		}
@@ -24,14 +26,14 @@ func (e *Engine) migrateModels() error {
 		}
 		return e.writeModels(f)
 	}
-	legacy := storedModel{}
+	legacy := StoredModel{}
 	if b, err := os.ReadFile(e.legacyModelPath()); err == nil {
 		var old struct {
 			Endpoint, Model string
 			APIKey          string `json:"apiKey,omitempty"`
 		}
 		if json.Unmarshal(b, &old) == nil {
-			legacy = storedModel{Endpoint: old.Endpoint, Model: old.Model, APIKey: old.APIKey}
+			legacy = StoredModel{Endpoint: old.Endpoint, Model: old.Model, APIKey: old.APIKey}
 		}
 	}
 	if legacy.Endpoint == "" {
@@ -40,20 +42,20 @@ func (e *Engine) migrateModels() error {
 	if legacy.Endpoint == "" {
 		return nil
 	}
-	legacy.ID = id()
+	legacy.ID = identity.NewID()
 	if legacy.Name == "" {
 		legacy.Name = legacy.Model
 	}
 	if legacy.Name == "" {
 		legacy.Name = "默认模型"
 	}
-	return e.writeModels(modelsFile{Active: legacy.ID, Models: []storedModel{legacy}})
+	return e.writeModels(ModelsFile{Active: legacy.ID, Models: []StoredModel{legacy}})
 }
 
-func legacyFromProjects(dir string) storedModel {
+func legacyFromProjects(dir string) StoredModel {
 	matches, err := filepath.Glob(filepath.Join(dir, "config", "projects", "*.json"))
 	if err != nil || len(matches) == 0 {
-		return storedModel{}
+		return StoredModel{}
 	}
 	newest, newestAt := "", time.Time{}
 	for _, match := range matches {
@@ -66,18 +68,18 @@ func legacyFromProjects(dir string) storedModel {
 		}
 	}
 	if newest == "" {
-		return storedModel{}
+		return StoredModel{}
 	}
 	b, err := os.ReadFile(newest)
 	if err != nil {
-		return storedModel{}
+		return StoredModel{}
 	}
 	var legacy struct {
 		Settings Settings `json:"settings"`
 		APIKey   string   `json:"apiKey,omitempty"`
 	}
 	if json.Unmarshal(b, &legacy) != nil || legacy.Settings.Endpoint == "" {
-		return storedModel{}
+		return StoredModel{}
 	}
-	return storedModel{Name: legacy.Settings.Model, Endpoint: legacy.Settings.Endpoint, Model: legacy.Settings.Model, APIKey: legacy.APIKey}
+	return StoredModel{Name: legacy.Settings.Model, Endpoint: legacy.Settings.Endpoint, Model: legacy.Settings.Model, APIKey: legacy.APIKey}
 }

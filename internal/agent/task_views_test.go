@@ -5,6 +5,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"devops-agent/internal/identity"
+	"devops-agent/internal/workspace"
 )
 
 func TestTaskSummariesAndLazySteps(t *testing.T) {
@@ -97,7 +100,7 @@ func TestTaskArchiveDeleteAndRetention(t *testing.T) {
 			item.ArchivedAt = ""
 		}
 		if id == "recent" {
-			item.ArchivedAt = now()
+			item.ArchivedAt = identity.Now()
 		}
 		if id == "interrupted" {
 			item.Status = "待恢复"
@@ -133,7 +136,7 @@ func TestTaskArchiveDeleteAndRetention(t *testing.T) {
 func TestIncidentEvidenceBoundToTask(t *testing.T) {
 	e := engine(t)
 	project := fixture(t)
-	inspected, err := Inspect(project)
+	inspected, err := workspace.Inspect(project)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -209,7 +212,7 @@ func TestMessagePageOffsets(t *testing.T) {
 
 func TestBuildTaskEvidence(t *testing.T) {
 	e := engine(t)
-	p, err := Inspect(fixture(t))
+	p, err := workspace.Inspect(fixture(t))
 	if err != nil {
 		t.Fatal(err)
 	}

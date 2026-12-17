@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"devops-agent/internal/workspace"
 )
 
 func TestSkillVersions(t *testing.T) {
@@ -42,7 +44,7 @@ func TestSkillVersions(t *testing.T) {
 func TestPinnedSkillsAcrossRunningTasks(t *testing.T) {
 	e := engine(t)
 	p := fixture(t)
-	project, err := Inspect(p)
+	project, err := workspace.Inspect(p)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -115,8 +117,8 @@ func TestPinnedSkillsAcrossRunningTasks(t *testing.T) {
 
 func TestAgentSkillsAreProjectScoped(t *testing.T) {
 	e := engine(t)
-	a, _ := Inspect(fixture(t))
-	b, _ := Inspect(fixture(t))
+	a, _ := workspace.Inspect(fixture(t))
+	b, _ := workspace.Inspect(fixture(t))
 	docA := "---\nname: skill-a\ndescription: project a only\n---\nAAA"
 	docB := "---\nname: skill-b\ndescription: project b only\n---\nBBB"
 	sa, err := e.SaveSkill(Skill{Document: docA})

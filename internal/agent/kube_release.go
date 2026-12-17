@@ -7,6 +7,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"devops-agent/internal/identity"
 )
 
 func kubeDeploy(env Environment) bool {
@@ -21,7 +23,7 @@ func (e *Engine) prepareKubeRelease(project string, p Platform, env Environment,
 	image = strings.TrimSpace(image)
 	at := time.Now()
 	r := Release{
-		ID: id(), Project: project, Kind: kind, Environment: env.Name, Ref: env.Ref, SourceRun: source,
+		ID: identity.NewID(), Project: project, Kind: kind, Environment: env.Name, Ref: env.Ref, SourceRun: source,
 		Expires: at.Add(5 * time.Minute).UTC().Format(time.RFC3339), PolicyHash: p.policyHash(), State: "待授权",
 		Backend: "k8s", Mode: "镜像", Namespace: env.Namespace, WorkloadKind: env.WorkloadKind,
 		Workload: env.Workload, Container: env.Container, Image: image, Digest: imageDigest(image),

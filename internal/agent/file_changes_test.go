@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"devops-agent/internal/workspace"
 )
 
 func TestTurnUndoAndConflict(t *testing.T) {
@@ -43,7 +45,7 @@ func TestTurnUndoAndConflict(t *testing.T) {
 	}
 	create("z.txt", "password=xyz123\n")
 	act(agentAction{Write: &localWrite{Path: "answer", Content: "first\n"}})
-	act(agentAction{Edit: &localEdit{Path: "answer", Find: "first", Replace: "second"}})
+	act(agentAction{Edit: &workspace.LocalEdit{Path: "answer", Find: "first", Replace: "second"}})
 	act(agentAction{Write: &localWrite{Path: "new.txt", Content: "hello"}})
 	act(agentAction{Delete: "z.txt"})
 	view, err := e.TaskView(project, task.ID)
@@ -119,7 +121,7 @@ func TestUndoRejectsOtherEditsAndSymlinks(t *testing.T) {
 	task := Task{ID: "changed", Request: Request{Project: p}, Messages: []Message{{Role: "user", Text: "edit"}}}
 	act := func(a agentAction) { e.applyAction(context.Background(), &task, root, a, map[string]bool{}) }
 	act(agentAction{Write: &localWrite{Path: "x", Content: "one"}})
-	if _, err := writeLocal(root, "x", "external"); err != nil {
+	if _, err := workspace.WriteLocal(root, "x", "external"); err != nil {
 		t.Fatal(err)
 	}
 	act(agentAction{Read: "x"})
@@ -189,7 +191,7 @@ func TestContextAndTextOnlyRegeneration(t *testing.T) {
 
 func TestChangeSurvivesReopen(t *testing.T) {
 	dir := t.TempDir()
-	repo, err := Inspect(fixture(t))
+	repo, err := workspace.Inspect(fixture(t))
 	if err != nil {
 		t.Fatal(err)
 	}

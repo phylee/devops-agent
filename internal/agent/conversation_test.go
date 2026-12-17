@@ -8,6 +8,9 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"devops-agent/internal/identity"
+	"devops-agent/internal/workspace"
 )
 
 func TestDirectEditingConversation(t *testing.T) {
@@ -16,10 +19,10 @@ func TestDirectEditingConversation(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(p, ".env"), []byte("MARKER=credential-marker-4a82"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := git(context.Background(), p, nil, "add", "-f", ".env"); err != nil {
+	if _, err := workspace.Git(context.Background(), p, nil, "add", "-f", ".env"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := git(context.Background(), p, nil, "-c", "user.name=Fixture", "-c", "user.email=fixture@localhost", "commit", "-qm", "test credential boundary"); err != nil {
+	if _, err := workspace.Git(context.Background(), p, nil, "-c", "user.name=Fixture", "-c", "user.email=fixture@localhost", "commit", "-qm", "test credential boundary"); err != nil {
 		t.Fatal(err)
 	}
 	model := newFake(t,
@@ -113,7 +116,7 @@ func TestConversationKeepsContext(t *testing.T) {
 }
 
 func TestResumeConversationAfterRestart(t *testing.T) {
-	p, err := Inspect(fixture(t))
+	p, err := workspace.Inspect(fixture(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,8 +127,8 @@ func TestResumeConversationAfterRestart(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer e.Close()
-		task := Task{ID: id(), Request: Request{Project: p.Path, Goal: "recover fixture"}, Base: p.Head, Status: "运行中",
-			Messages: []Message{{Role: "user", Text: "recover fixture", At: now()}}}
+		task := Task{ID: identity.NewID(), Request: Request{Project: p.Path, Goal: "recover fixture"}, Base: p.Head, Status: "运行中",
+			Messages: []Message{{Role: "user", Text: "recover fixture", At: identity.Now()}}}
 		if err := e.SaveModelSettings(Settings{Endpoint: "http://localhost:1", Model: "unavailable"}, "", false); err != nil {
 			t.Fatal(err)
 		}

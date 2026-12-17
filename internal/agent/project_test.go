@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"devops-agent/internal/workspace"
 )
 
 func TestPlainDirectoryProject(t *testing.T) {
@@ -13,10 +15,10 @@ func TestPlainDirectoryProject(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "notes.txt"), []byte("plain draft\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := Inspect(filepath.Join(dir, "notes.txt")); err == nil {
+	if _, err := workspace.Inspect(filepath.Join(dir, "notes.txt")); err == nil {
 		t.Fatal("普通文件不应被当作项目目录")
 	}
-	project, err := Inspect(dir)
+	project, err := workspace.Inspect(dir)
 	if err != nil {
 		t.Fatal(err)
 	}

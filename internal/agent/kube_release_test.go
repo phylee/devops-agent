@@ -3,6 +3,8 @@ package agent
 import (
 	"testing"
 	"time"
+
+	"devops-agent/internal/identity"
 )
 
 func TestKubeImageReleaseRollbackAndStaleApproval(t *testing.T) {
@@ -24,7 +26,7 @@ func TestKubeImageReleaseRollbackAndStaleApproval(t *testing.T) {
 		t.Fatalf("%+v", r)
 	}
 	expired := r
-	expired.ID = id()
+	expired.ID = identity.NewID()
 	expired.Expires = time.Now().Add(-time.Minute).UTC().Format(time.RFC3339)
 	if err := put(e.db, "release", expired.ID, expired); err != nil {
 		t.Fatal(err)

@@ -6,6 +6,9 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"devops-agent/internal/credential"
+	"devops-agent/internal/textutil"
 )
 
 func (e *Engine) verifyKubeRelease(k string) (Release, error) {
@@ -66,7 +69,7 @@ func (e *Engine) verifyKubeRelease(k string) (Release, error) {
 			planErr = kc.verifyManifestResources(ctx, env, plan)
 		}
 		if planErr != nil {
-			r.State, r.Problem = "待人工确认", redact(planErr.Error())
+			r.State, r.Problem = "待人工确认", credential.Redact(planErr.Error())
 			return r, put(e.db, "release", k, r)
 		}
 	}
@@ -117,7 +120,7 @@ func (e *Engine) verifyKubeRelease(k string) (Release, error) {
 
 	w, err := kc.workload(ctx, env)
 	if err != nil {
-		r.Problem = redact(err.Error())
+		r.Problem = credential.Redact(err.Error())
 		return r, err
 	}
 	r.Rollout = w
@@ -224,7 +227,7 @@ func targetPodFailure(w WorkloadStatus, target string) (string, bool) {
 		}
 		switch p.Waiting {
 		case "InvalidImageName", "ImagePullBackOff", "ErrImagePull", "CrashLoopBackOff", "CreateContainerConfigError", "CreateContainerError":
-			return fmt.Sprintf("Pod %s 处于 %s：%s", p.Name, p.Waiting, cutText(redact(p.Message), 300)), true
+			return fmt.Sprintf("Pod %s 处于 %s：%s", p.Name, p.Waiting, textutil.CutText(credential.Redact(p.Message), 300)), true
 		}
 	}
 	return "", false

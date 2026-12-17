@@ -1,4 +1,4 @@
-package agent
+package httpclient
 
 import (
 	"bytes"
@@ -10,10 +10,10 @@ import (
 	"time"
 )
 
-func requestWithToken(ctx context.Context, method, endpoint, secret string, input, output any) error {
-	return requestWithClient(ctx, &http.Client{Timeout: 25 * time.Second, CheckRedirect: noRedirect}, method, endpoint, secret, input, output)
+func RequestWithToken(ctx context.Context, method, endpoint, secret string, input, output any) error {
+	return RequestWithClient(ctx, &http.Client{Timeout: 25 * time.Second, CheckRedirect: NoRedirect}, method, endpoint, secret, input, output)
 }
-func requestWithClient(ctx context.Context, client *http.Client, method, endpoint, secret string, input, output any) error {
+func RequestWithClient(ctx context.Context, client *http.Client, method, endpoint, secret string, input, output any) error {
 	var body io.Reader
 	if input != nil {
 		b, err := json.Marshal(input)

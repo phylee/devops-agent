@@ -12,13 +12,14 @@
 | 前端业务页面 | `frontend/src/pages/` 下的 chat、build、pipeline、deploy、observe、settings、mcp、skills |
 | 共享 UI 和样式 | `frontend/src/components/`、`frontend/src/styles/style.css` 及其导入的样式表 |
 | 异步请求和状态 | `frontend/src/api/` 封装 Wails 调用，`state/` 管理项目、页面标识和构建轮询 |
-| 任务与模型 | `internal/agent/task*.go`、`actions.go`、`tool_*.go`、`model_*.go` |
-| 本地文件读写与撤销 | `workspace_*.go`、`local_files.go`、`file_changes.go` |
-| 平台配置和凭据 | `operations.go`、`platform_*.go`、`tokens.go`、`http_headers.go` |
+| 任务与模型 | `internal/agent/task*.go`、`actions.go`、`tool_*.go`，模型配置、发现与对话在 `internal/model/` |
+| 本地文件读写与撤销 | `internal/workspace/` 负责项目检查和受限文件操作，`internal/agent/file_changes.go` 负责变更记录与撤销 |
+| 平台配置和凭据 | `internal/agent/platform_*.go` 负责配置协调，`internal/credential/` 负责私有文件、凭据和脱敏，`internal/httpclient/` 负责请求和请求头 |
+| 工具与技能 | `internal/mcp/` 负责握手、发现和调用，`internal/skill/` 负责解析、预览和上下文生成 |
 | 构建、流水线和发布 | `build.go`、`github.go`、`jenkins*.go`、`pipeline*.go`、`kube*.go`、`release*.go` |
 | 观测、发现和排查 | `observe*.go`、`observation_discovery.go`、`quick_investigation.go` |
 
-后端业务文件仍在 `internal/agent` 包。新增桌面操作时，将业务逻辑写在该包，在对应的 `api_*.go` 中添加 App 方法。修改 Go 代码后需重启开发进程。
+`internal/agent` 负责数据库、任务生命周期、授权和跨模块协调。`types.go` 用类型别名保留桌面接口。各业务包不依赖 `agent`。新增桌面操作时，在对应的 `api_*.go` 中添加 App 方法。修改 Go 代码后需重启开发进程。
 
 ## 测试和构建
 

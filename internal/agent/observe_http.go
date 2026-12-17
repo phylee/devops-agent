@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"devops-agent/internal/httpclient"
 )
 
 func doJSON(ctx context.Context, method, endpoint string, headers map[string]string, body, out any) error {
@@ -35,7 +37,7 @@ func doJSON(ctx context.Context, method, endpoint string, headers map[string]str
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
-	res, err := (&http.Client{Timeout: 20 * time.Second, CheckRedirect: noRedirect}).Do(req)
+	res, err := (&http.Client{Timeout: 20 * time.Second, CheckRedirect: httpclient.NoRedirect}).Do(req)
 	if err != nil {
 		return err
 	}
@@ -104,7 +106,7 @@ func (c Connection) Test(ctx context.Context) error {
 			return err
 		}
 		if health.Database != "" && health.Database != "ok" {
-			return fmt.Errorf("Grafana 数据库状态为 %s", maskHeaders(health.Database, headers))
+			return fmt.Errorf("Grafana 数据库状态为 %s", httpclient.MaskHeaders(health.Database, headers))
 		}
 		if c.Token != "" || len(c.Headers) > 0 {
 			now := time.Now()

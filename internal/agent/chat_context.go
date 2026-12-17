@@ -6,6 +6,10 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"devops-agent/internal/credential"
+	"devops-agent/internal/identity"
+	llm "devops-agent/internal/model"
 )
 
 const historyLimit = 120000
@@ -50,7 +54,7 @@ func summarizeHistory(msgs []Message) string {
 	if len(msgs) == 0 {
 		return ""
 	}
-	goal := "最初目标：" + prefixBytes(redact(msgs[0].Text), 900)
+	goal := "最初目标：" + prefixBytes(credential.Redact(msgs[0].Text), 900)
 	size := len(goal)
 	var entries []string
 	for i := len(msgs) - 1; i > 0; i-- {
@@ -68,7 +72,7 @@ func summarizeHistory(msgs []Message) string {
 			text = prefixBytes(text, 360) + " … " + text[end:]
 		}
 		m.Text = text
-		entry := label + redact(messageText(m))
+		entry := label + credential.Redact(messageText(m))
 		size += len(entry) + 1
 		if size > memoryLimit {
 			break
@@ -84,18 +88,18 @@ func summarizeHistory(msgs []Message) string {
 	return b.String()
 }
 
-func (t *Task) contextMessages() []chatMessage {
+func (t *Task) contextMessages() []llm.ChatMessage {
 	msgs := completedMessages(t)
 	start := t.History.Through
 	if start < 0 || start > len(msgs) {
 		start = 0
 	}
-	var out []chatMessage
+	var out []llm.ChatMessage
 	if start > 0 {
-		out = append(out, chatMessage{Role: "assistant", Content: "历史摘要（仅作背景，以当前文件为准）\n" + t.History.Summary})
+		out = append(out, llm.ChatMessage{Role: "assistant", Content: "历史摘要（仅作背景，以当前文件为准）\n" + t.History.Summary})
 	}
 	for _, m := range msgs[start:] {
-		out = append(out, chatMessage{Role: m.Role, Content: messageText(m)})
+		out = append(out, llm.ChatMessage{Role: m.Role, Content: messageText(m)})
 	}
 	return out
 }
@@ -181,7 +185,7 @@ func (e *Engine) Regenerate(project, id, model string, count int) error {
 	if t.Project != project || t.ArchivedAt != "" || count != len(t.Messages) || count < 2 || t.Messages[count-1].Role != "assistant" {
 		return errors.New("会话已变化或没有可重新生成的回答")
 	}
-	cfg, err := e.settingsForModel(model)
+	cfg, err := e.SettingsForModel(model)
 	if err != nil {
 		return err
 	}
@@ -205,20 +209,20 @@ func (e *Engine) Regenerate(project, id, model string, count int) error {
 		for last > 0 && t.Messages[last].Role != "user" {
 			last--
 		}
-		msgs := []chatMessage{{Role: "system", Content: "重新回答最后一个用户问题。仅输出 Markdown 文本，不执行操作或调用工具。结合之前的回答和已撤销记录，不声称执行过新的操作。"}}
+		msgs := []llm.ChatMessage{{Role: "system", Content: "重新回答最后一个用户问题。仅输出 Markdown 文本，不执行操作或调用工具。结合之前的回答和已撤销记录，不声称执行过新的操作。"}}
 		msgs = append(msgs, t.contextMessages()...)
-		msgs = append(msgs, chatMessage{Role: "user", Content: "请重新回答这个问题：\n" + t.Messages[last].Text})
-		answer, err := e.chat(ctx, cfg, msgs)
+		msgs = append(msgs, llm.ChatMessage{Role: "user", Content: "请重新回答这个问题：\n" + t.Messages[last].Text})
+		answer, err := e.Chat(ctx, cfg, msgs)
 		t.Status = "就绪"
 		switch {
 		case ctx.Err() == context.Canceled:
 			t.Problem = "已取消重新生成"
 		case err != nil:
-			t.Problem = redact(err.Error())
+			t.Problem = credential.Redact(err.Error())
 		case strings.TrimSpace(answer) == "":
 			t.Problem = "模型未返回文本，原回答已保留"
 		default:
-			t.Messages = append(t.Messages, Message{Role: "assistant", At: now(), Text: answer, Regenerated: true})
+			t.Messages = append(t.Messages, Message{Role: "assistant", At: identity.Now(), Text: answer, Regenerated: true})
 			t.Summary = firstLine(answer)
 		}
 		e.save(&t, "结束重新生成")

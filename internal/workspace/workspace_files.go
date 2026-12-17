@@ -1,4 +1,4 @@
-package agent
+package workspace
 
 import (
 	"bytes"
@@ -8,17 +8,20 @@ import (
 	"os"
 	"sort"
 	"strings"
+
+	"devops-agent/internal/credential"
+	"devops-agent/internal/identity"
 )
 
 // editLocal 支持两种精确编辑：指定行（-1 表示最后一个非空行），或唯一文本替换。
-func editLocal(root *os.Root, rel string, e *localEdit) (string, error) {
-	if !safePath(rel) {
+func editLocal(root *os.Root, rel string, e *LocalEdit) (string, error) {
+	if !SafePath(rel) {
 		return "", errors.New("路径无效或属于敏感文件")
 	}
 	if e.Line == 0 && e.Find == "" {
 		return "", errors.New("需要提供 find 或 line")
 	}
-	f, err := openLocalFile(root, rel)
+	f, err := OpenLocalFile(root, rel)
 	if err != nil {
 		return "", err
 	}
@@ -42,17 +45,17 @@ func editLocal(root *os.Root, rel string, e *localEdit) (string, error) {
 	if bytes.ContainsRune(b, 0) {
 		return "", errors.New("二进制文件不能编辑")
 	}
-	text, how, err := editedText(b, e)
+	text, how, err := EditedText(b, e)
 	if err != nil {
 		return "", err
 	}
-	if _, err := writeLocal(root, rel, text); err != nil {
+	if _, err := WriteLocal(root, rel, text); err != nil {
 		return "", err
 	}
 	return "已编辑 " + rel + "（" + how + "）", nil
 }
 
-func editedText(b []byte, e *localEdit) (string, string, error) {
+func EditedText(b []byte, e *LocalEdit) (string, string, error) {
 	if e.Line == 0 && e.Find == "" {
 		return "", "", errors.New("需要提供 find 或 line")
 	}
@@ -95,15 +98,15 @@ func editedText(b []byte, e *localEdit) (string, string, error) {
 }
 
 func readLocal(root *os.Root, rel string) (string, error) {
-	text, _, err := readLocalSnapshot(root, rel)
+	text, _, err := ReadLocalSnapshot(root, rel)
 	return text, err
 }
 
-func readLocalSnapshot(root *os.Root, rel string) (string, string, error) {
-	if !safePath(rel) {
+func ReadLocalSnapshot(root *os.Root, rel string) (string, string, error) {
+	if !SafePath(rel) {
 		return "", "", errors.New("路径无效或属于敏感文件")
 	}
-	f, err := openLocalFile(root, rel)
+	f, err := OpenLocalFile(root, rel)
 	if err != nil {
 		return "", "", err
 	}
@@ -125,17 +128,17 @@ func readLocalSnapshot(root *os.Root, rel string) (string, string, error) {
 	if bytes.ContainsRune(b, 0) {
 		return "", "", errors.New("二进制文件不能作为上下文")
 	}
-	return redact(string(b)), "raw-sha256:" + digest(b), nil
+	return credential.Redact(string(b)), "raw-sha256:" + identity.Digest(b), nil
 }
 
-func listLocal(root *os.Root, rel string) ([]string, error) {
+func ListLocal(root *os.Root, rel string) ([]string, error) {
 	if rel == "" {
 		rel = "."
 	}
-	if rel != "." && !safePath(rel) {
+	if rel != "." && !SafePath(rel) {
 		return nil, errors.New("路径无效或属于敏感文件")
 	}
-	f, err := openLocalFile(root, rel)
+	f, err := OpenLocalFile(root, rel)
 	if err != nil {
 		return nil, err
 	}
@@ -147,7 +150,7 @@ func listLocal(root *os.Root, rel string) ([]string, error) {
 	out := []string{}
 	for _, entry := range entries {
 		name := entry.Name()
-		if name == ".git" || !safePath(name) {
+		if name == ".git" || !SafePath(name) {
 			continue
 		}
 		if entry.IsDir() {

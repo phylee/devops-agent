@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"devops-agent/internal/credential"
 )
 
 func httpPipelineFixture(e *Engine) (*PipelineDefinition, func(PipelineConfig) error, func(string) error) {
@@ -137,7 +139,7 @@ func TestPipelineCatalogMigrationAndWebhook(t *testing.T) {
 	}))
 	defer s.Close()
 	legacy := PipelineConfig{TriggerURL: s.URL, HistoryURL: s.URL + "/list", Token: "old"}
-	if err := writePrivateJSON(e.pipelineFile("A"), legacy); err != nil {
+	if err := credential.WritePrivateJSON(e.pipelineFile("A"), legacy); err != nil {
 		t.Fatal(err)
 	}
 	d := PipelineDefinition{Kind: "http", Name: "Deploy", Inputs: map[string]string{"ENV": "test"}, HTTP: PipelineConfig{WebhookOnly: true, TriggerURL: s.URL + "/start", Body: `{"target":"{{ENV}}","ref":"{{branch}}"}`}}

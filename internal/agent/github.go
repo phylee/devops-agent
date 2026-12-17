@@ -7,13 +7,15 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+
+	"devops-agent/internal/httpclient"
 )
 
 func (p Platform) github(ctx context.Context, method, path string, body, out any) error {
 	if !repoName.MatchString(p.Repository) {
 		return errors.New("请先登记 GitHub 仓库")
 	}
-	return requestWithToken(ctx, method, "https://api.github.com/repos/"+p.Repository+path, p.GitHubToken, body, out)
+	return httpclient.RequestWithToken(ctx, method, "https://api.github.com/repos/"+p.Repository+path, p.GitHubToken, body, out)
 }
 func parseRun(repo, input string) (int64, error) {
 	if strings.HasPrefix(input, "https://") {

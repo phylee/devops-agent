@@ -1,10 +1,13 @@
-package agent
+package model
 
 import (
 	"errors"
 	"os"
 	"path/filepath"
 	"strings"
+
+	"devops-agent/internal/httpclient"
+	"devops-agent/internal/identity"
 )
 
 // Model 是可以在设置里维护的模型配置（端点、模型名、凭据）。
@@ -15,33 +18,33 @@ type Model struct {
 	HasAPIKey                 bool
 }
 
-type storedModel struct {
+type StoredModel struct {
 	Network                   ProviderNetwork
 	ID, Name, Endpoint, Model string
 	ProviderID, ProviderName  string
 	APIKey                    string `json:"apiKey,omitempty"`
 }
 
-type modelsFile struct {
+type ModelsFile struct {
 	Active   string        `json:"active,omitempty"`
 	MaxSteps int           `json:"maxSteps,omitempty"`
-	Models   []storedModel `json:"models"`
+	Models   []StoredModel `json:"models"`
 }
 
-func (e *Engine) modelsPath() string { return filepath.Join(e.Dir, "config", "models.json") }
+func (e *Service) ModelsPath() string { return filepath.Join(e.Dir, "config", "models.json") }
 
 // 旧版单模型配置文件，只在迁移时读取。
-func (e *Engine) legacyModelPath() string { return filepath.Join(e.Dir, "config", "model.json") }
+func (e *Service) legacyModelPath() string { return filepath.Join(e.Dir, "config", "model.json") }
 
-func defaultSettings() Settings {
+func DefaultSettings() Settings {
 	return Settings{Endpoint: "http://localhost:11434/v1", MaxSteps: 24, Minutes: 30, RetentionDays: 30}
 }
 
-func modelView(m storedModel) Model {
+func modelView(m StoredModel) Model {
 	return Model{ProviderID: m.ProviderID, ProviderName: m.ProviderName, ID: m.ID, Name: m.Name, Endpoint: m.Endpoint, Model: m.Model, HasAPIKey: m.APIKey != ""}
 }
 
-func activeStored(f modelsFile) *storedModel {
+func activeStored(f ModelsFile) *StoredModel {
 	for i := range f.Models {
 		if f.Models[i].ID == f.Active {
 			return &f.Models[i]
@@ -53,19 +56,19 @@ func activeStored(f modelsFile) *storedModel {
 	return nil
 }
 
-func (e *Engine) readModels() (modelsFile, error) {
-	b, err := os.ReadFile(e.modelsPath())
+func (e *Service) readModels() (ModelsFile, error) {
+	b, err := os.ReadFile(e.ModelsPath())
 	if errors.Is(err, os.ErrNotExist) {
-		return modelsFile{}, nil
+		return ModelsFile{}, nil
 	}
 	if err != nil {
-		return modelsFile{}, err
+		return ModelsFile{}, err
 	}
 	return decodeModels(b)
 }
 
 // Models 返回所有已保存的模型配置，不包含密钥。
-func (e *Engine) Models() ([]Model, error) {
+func (e *Service) Models() ([]Model, error) {
 	f, err := e.readModels()
 	if err != nil {
 		return nil, err
@@ -78,11 +81,11 @@ func (e *Engine) Models() ([]Model, error) {
 }
 
 // Settings 返回当前选中模型和执行预算。
-func (e *Engine) Settings() (Settings, error) {
-	return e.settingsForModel("")
+func (e *Service) Settings() (Settings, error) {
+	return e.SettingsForModel("")
 }
-func (e *Engine) settingsForModel(modelID string) (Settings, error) {
-	s := defaultSettings()
+func (e *Service) SettingsForModel(modelID string) (Settings, error) {
+	s := DefaultSettings()
 	f, err := e.readModels()
 	if err != nil {
 		return s, err
@@ -111,7 +114,7 @@ func (e *Engine) settingsForModel(modelID string) (Settings, error) {
 }
 
 // SaveBudget 保存每个用户回合允许的工具调用上限。
-func (e *Engine) SaveBudget(maxSteps int) error {
+func (e *Service) SaveBudget(maxSteps int) error {
 	if maxSteps < 4 || maxSteps > 200 {
 		return errors.New("每轮工具调用上限需在 4 到 200 之间")
 	}
@@ -122,18 +125,18 @@ func (e *Engine) SaveBudget(maxSteps int) error {
 		return err
 	}
 	if f.Models == nil {
-		f.Models = []storedModel{}
+		f.Models = []StoredModel{}
 	}
 	f.MaxSteps = maxSteps
 	return e.writeModels(f)
 }
 
 // SaveModel 新增或更新一个模型配置；密钥留空时保留原值。
-func (e *Engine) SaveModel(m Model, input string, clear bool) (Model, error) {
+func (e *Service) SaveModel(m Model, input string, clear bool) (Model, error) {
 	endpoint := strings.TrimSpace(m.Endpoint)
 	modelName := strings.TrimSpace(m.Model)
 	name := strings.TrimSpace(m.Name)
-	if err := validateEndpoint(endpoint); err != nil {
+	if err := httpclient.ValidateEndpoint(endpoint); err != nil {
 		return Model{}, err
 	}
 	if modelName == "" {
@@ -165,7 +168,7 @@ func (e *Engine) SaveModel(m Model, input string, clear bool) (Model, error) {
 	if m.ID != "" && index < 0 {
 		return Model{}, errors.New("模型配置不存在")
 	}
-	next := storedModel{ID: m.ID, Name: name, Endpoint: endpoint, Model: modelName}
+	next := StoredModel{ID: m.ID, Name: name, Endpoint: endpoint, Model: modelName}
 	if index >= 0 {
 		next = f.Models[index]
 		if next.provider().endpoint != strings.TrimRight(endpoint, "/") || clear || input != "" && input != next.APIKey {
@@ -181,7 +184,7 @@ func (e *Engine) SaveModel(m Model, input string, clear bool) (Model, error) {
 			return Model{}, errors.New("更换模型地址时，请重新输入 API Key，或选择清除原密钥")
 		}
 	} else {
-		next.ID = id()
+		next.ID = identity.NewID()
 		if clear {
 			next.APIKey = ""
 		}
@@ -202,7 +205,7 @@ func (e *Engine) SaveModel(m Model, input string, clear bool) (Model, error) {
 }
 
 // ActivateModel 切换当前使用的模型。
-func (e *Engine) ActivateModel(modelID string) error {
+func (e *Service) ActivateModel(modelID string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	f, err := e.readModels()
@@ -219,7 +222,7 @@ func (e *Engine) ActivateModel(modelID string) error {
 }
 
 // RemoveModel 删除模型配置；删除当前模型时自动切到第一个可用模型。
-func (e *Engine) RemoveModel(modelID string) error {
+func (e *Service) RemoveModel(modelID string) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	f, err := e.readModels()
@@ -246,7 +249,7 @@ func (e *Engine) RemoveModel(modelID string) error {
 }
 
 // SaveModelSettings 兼容旧调用：更新当前模型，或创建第一个模型。
-func (e *Engine) SaveModelSettings(s Settings, input string, clear bool) error {
+func (e *Service) SaveModelSettings(s Settings, input string, clear bool) error {
 	f, err := e.readModels()
 	if err != nil {
 		return err
@@ -260,7 +263,7 @@ func (e *Engine) SaveModelSettings(s Settings, input string, clear bool) error {
 }
 
 // ModelKey 返回已保存的模型密钥，供用户在设置里查看或复制。
-func (e *Engine) ModelKey(modelID string) (string, error) {
+func (e *Service) ModelKey(modelID string) (string, error) {
 	f, err := e.readModels()
 	if err != nil {
 		return "", err

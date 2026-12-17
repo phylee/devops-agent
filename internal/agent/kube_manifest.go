@@ -12,6 +12,8 @@ import (
 
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
+
+	"devops-agent/internal/workspace"
 )
 
 type manifestDocument struct {
@@ -36,14 +38,14 @@ type manifestFile struct {
 }
 
 func readManifestFile(root *os.Root, rel string) ([]byte, error) {
-	if !safePath(rel) {
+	if !workspace.SafePath(rel) {
 		return nil, fmt.Errorf("清单路径无效或属于敏感文件: %s", rel)
 	}
 	ext := strings.ToLower(filepath.Ext(rel))
 	if ext != ".yaml" && ext != ".yml" {
 		return nil, fmt.Errorf("清单 %s 不是 YAML 文件", rel)
 	}
-	f, err := openLocalFile(root, rel)
+	f, err := workspace.OpenLocalFile(root, rel)
 	if err != nil {
 		return nil, fmt.Errorf("读取清单 %s: %w", rel, err)
 	}

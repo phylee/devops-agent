@@ -6,6 +6,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"devops-agent/internal/credential"
 )
 
 func TestPlatformDraftRevisionAndTokenRecovery(t *testing.T) {
@@ -33,10 +35,10 @@ func TestPlatformDraftRevisionAndTokenRecovery(t *testing.T) {
 	if err != nil || current.GitHubToken != "key1" || current.Repository != p.Repository || current.Revision == p.Revision {
 		t.Fatal(current, err)
 	}
-	key := projectTokenKey("a", "github")
+	key := credential.ProjectTokenKey("a", "github")
 	for _, revision := range []string{"uncommitted", current.Revision} {
 		stage, _ := json.Marshal(stagedCredentials{Project: "a", Revision: revision, Values: map[string]string{key: "key2"}})
-		if err = writePrivateJSON(e.tokensPath(), map[string]string{pendingPlatform: string(stage), key: "key1"}); err != nil {
+		if err = credential.WritePrivateJSON(e.tokensPath(), map[string]string{pendingPlatform: string(stage), key: "key1"}); err != nil {
 			t.Fatal(err)
 		}
 		got, err := e.Platform("a")

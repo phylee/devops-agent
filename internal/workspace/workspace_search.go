@@ -1,4 +1,4 @@
-package agent
+package workspace
 
 import (
 	"bytes"
@@ -12,27 +12,29 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"devops-agent/internal/textutil"
 )
 
-func repoOverview(t *Task) (string, error) {
-	p, err := Inspect(t.Project)
+func RepoOverview(project, base string) (string, error) {
+	p, err := Inspect(project)
 	if err != nil {
 		return "", err
 	}
 	var b strings.Builder
 	b.WriteString("项目目录: " + p.Path + "\n")
 	if p.Git {
-		if t.Base == "" {
+		if base == "" {
 			b.WriteString("Git 基线: （仓库还没有提交）\n")
 		} else {
-			b.WriteString("Git 基线: " + t.Base + "\n")
+			b.WriteString("Git 基线: " + base + "\n")
 		}
 		b.WriteString("当前工作区改动:\n")
 		changes := visibleStatus(p.Changes)
 		if changes == "" {
 			b.WriteString("（无）\n")
 		} else {
-			b.WriteString(cutText(changes, 4000) + "\n")
+			b.WriteString(textutil.CutText(changes, 4000) + "\n")
 		}
 		b.WriteString("已跟踪文件（最多 500 个）:\n")
 	} else {
@@ -67,7 +69,7 @@ func visibleStatus(raw string) string {
 		if i := strings.Index(path, " -> "); i >= 0 {
 			path = strings.Trim(strings.TrimSpace(path[i+4:]), "\"")
 		}
-		if !safePath(path) {
+		if !SafePath(path) {
 			continue
 		}
 		lines = append(lines, line)
@@ -76,7 +78,7 @@ func visibleStatus(raw string) string {
 }
 
 // searchLocal 通过 git grep 搜索文本文件；普通目录退化为有上限的本地遍历搜索。
-func searchLocal(ctx context.Context, t *Task, query string) (string, error) {
+func SearchLocal(ctx context.Context, project, query string) (string, error) {
 	query = strings.TrimSpace(query)
 	if len(query) < 2 {
 		return "", errors.New("搜索词至少两个字符")
@@ -84,7 +86,7 @@ func searchLocal(ctx context.Context, t *Task, query string) (string, error) {
 	if len(query) > 200 {
 		return "", errors.New("搜索词过长")
 	}
-	out, err := git(ctx, t.Project, nil, "grep", "-n", "-I", "-F", "--untracked", "--no-color", "-e", query)
+	out, err := Git(ctx, project, nil, "grep", "-n", "-I", "-F", "--untracked", "--no-color", "-e", query)
 	if err != nil {
 		if ctx.Err() != nil {
 			return "", ctx.Err()
@@ -93,14 +95,14 @@ func searchLocal(ctx context.Context, t *Task, query string) (string, error) {
 		if errors.As(err, &exitErr) && exitErr.ExitCode() == 1 {
 			return "没有匹配的内容", nil
 		}
-		return searchFiles(ctx, t.Project, query)
+		return searchFiles(ctx, project, query)
 	}
 	lines := []string{}
 	for _, line := range strings.Split(out, "\n") {
 		if line == "" {
 			continue
 		}
-		if i := strings.Index(line, ":"); i <= 0 || !safePath(line[:i]) {
+		if i := strings.Index(line, ":"); i <= 0 || !SafePath(line[:i]) {
 			continue
 		}
 		lines = append(lines, line)
@@ -108,7 +110,7 @@ func searchLocal(ctx context.Context, t *Task, query string) (string, error) {
 	if len(lines) == 0 {
 		return "没有匹配的内容", nil
 	}
-	return cutText(strings.Join(lines, "\n"), 16384), nil
+	return textutil.CutText(strings.Join(lines, "\n"), 16384), nil
 }
 
 const (
@@ -146,7 +148,7 @@ func searchFiles(ctx context.Context, dir, query string) (string, error) {
 			}
 			return nil
 		}
-		if d.Type()&os.ModeSymlink != 0 || !safePath(rel) {
+		if d.Type()&os.ModeSymlink != 0 || !SafePath(rel) {
 			return nil
 		}
 		if scanned >= maxSearchFiles {
@@ -157,7 +159,7 @@ func searchFiles(ctx context.Context, dir, query string) (string, error) {
 		if infoErr != nil || !info.Mode().IsRegular() || info.Size() > 512<<10 {
 			return nil
 		}
-		f, readErr := openLocalFile(root, rel)
+		f, readErr := OpenLocalFile(root, rel)
 		if readErr != nil {
 			return nil
 		}
@@ -174,7 +176,7 @@ func searchFiles(ctx context.Context, dir, query string) (string, error) {
 			if !strings.Contains(line, query) {
 				continue
 			}
-			matches = append(matches, fmt.Sprintf("%s:%d:%s", rel, i+1, cutText(strings.TrimSpace(line), 240)))
+			matches = append(matches, fmt.Sprintf("%s:%d:%s", rel, i+1, textutil.CutText(strings.TrimSpace(line), 240)))
 			if len(matches) >= maxSearchMatches {
 				truncated = true
 				return fs.SkipAll
@@ -192,7 +194,7 @@ func searchFiles(ctx context.Context, dir, query string) (string, error) {
 	if truncated {
 		out += "\n…（结果已截断）"
 	}
-	return cutText(out, 16384), nil
+	return textutil.CutText(out, 16384), nil
 }
 
 var skippedTreeDirs = map[string]bool{
@@ -202,11 +204,11 @@ var skippedTreeDirs = map[string]bool{
 }
 
 // treeLocal 返回目录的缩进结构，供模型快速了解项目布局；跳过依赖、构建产物和敏感路径。
-func treeLocal(root *os.Root, base string, depth int) (string, error) {
+func TreeLocal(root *os.Root, base string, depth int) (string, error) {
 	if base == "" {
 		base = "."
 	}
-	if base != "." && !safePath(base) {
+	if base != "." && !SafePath(base) {
 		return "", errors.New("路径无效或属于敏感文件")
 	}
 	if depth <= 0 {
@@ -220,7 +222,7 @@ func treeLocal(root *os.Root, base string, depth int) (string, error) {
 	truncated := false
 	var walk func(rel string, level int) error
 	walk = func(rel string, level int) error {
-		f, err := openLocalFile(root, rel)
+		f, err := OpenLocalFile(root, rel)
 		if err != nil {
 			return err
 		}
@@ -245,7 +247,7 @@ func treeLocal(root *os.Root, base string, depth int) (string, error) {
 			if rel != "." {
 				child = rel + "/" + name
 			}
-			if name == ".git" || !safePath(child) || entry.Type()&os.ModeSymlink != 0 {
+			if name == ".git" || !SafePath(child) || entry.Type()&os.ModeSymlink != 0 {
 				continue
 			}
 			if entry.IsDir() {

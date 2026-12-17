@@ -14,6 +14,9 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"devops-agent/internal/identity"
+	"devops-agent/internal/workspace"
 )
 
 func testServer() *mcp.Server {
@@ -58,7 +61,7 @@ func TestMCPTransportsAndRevocation(t *testing.T) {
 			t.Fatal(err)
 		}
 		gs, _ := e.Grants("repo")
-		task := Task{Request: Request{Project: "repo"}, ID: id(), Tools: gs}
+		task := Task{Request: Request{Project: "repo"}, ID: identity.NewID(), Tools: gs}
 		if err = e.save(&task, "start"); err != nil {
 			t.Fatal(err)
 		}
@@ -157,7 +160,7 @@ func TestMCPRoundTripsDoNotHoldEngineLock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	task := Task{Request: Request{Project: "repo"}, ID: id(), Tools: grants}
+	task := Task{Request: Request{Project: "repo"}, ID: identity.NewID(), Tools: grants}
 	if err = e.save(&task, "start"); err != nil {
 		t.Fatal(err)
 	}
@@ -185,7 +188,7 @@ func TestMCPRoundTripsDoNotHoldEngineLock(t *testing.T) {
 
 func TestModelCallsProjectTool(t *testing.T) {
 	e := engine(t)
-	project, err := Inspect(fixture(t))
+	project, err := workspace.Inspect(fixture(t))
 	if err != nil {
 		t.Fatal(err)
 	}

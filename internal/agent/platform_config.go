@@ -8,7 +8,12 @@ import (
 	"path/filepath"
 	"strings"
 
-	"gopkg.in/yaml.v3"
+	yaml "gopkg.in/yaml.v3"
+
+	"devops-agent/internal/credential"
+	"devops-agent/internal/httpclient"
+	"devops-agent/internal/identity"
+	"devops-agent/internal/workspace"
 )
 
 // Platform 读取项目平台配置并回填凭据。凭据保存在 config/tokens.json，
@@ -36,14 +41,14 @@ func (e *Engine) readPlatform(project string) (Platform, error) {
 
 // fillTokens 把凭据文件里的值回填到平台配置。
 func (p *Platform) fillTokens(project string, tokens map[string]string) error {
-	p.GitHubToken = tokens[projectTokenKey(project, "github")]
-	p.CI.Token = tokens[projectTokenKey(project, "ci")]
-	p.TelemetryToken = tokens[projectTokenKey(project, "telemetry")]
+	p.GitHubToken = tokens[credential.ProjectTokenKey(project, "github")]
+	p.CI.Token = tokens[credential.ProjectTokenKey(project, "ci")]
+	p.TelemetryToken = tokens[credential.ProjectTokenKey(project, "telemetry")]
 	for i := range p.Connections {
 		c := &p.Connections[i]
-		key := connectionTokenKey(project, c.ID)
+		key := credential.ConnectionTokenKey(project, c.ID)
 		c.Token = tokens[key]
-		h, err := decodeHeaders(tokens[key+":headers"], c.Token)
+		h, err := httpclient.DecodeHeaders(tokens[key+":headers"], c.Token)
 		if err != nil {
 			return err
 		}
@@ -72,25 +77,25 @@ func (p Platform) policyHash() string {
 // savePlatform 把平台配置写入 SQLite，凭据单独写进凭据文件。
 func (e *Engine) savePlatform(project string, p Platform) error {
 	for _, v := range []string{p.GitHubToken, p.CI.Token, p.TelemetryToken} {
-		if err := validSecret(v); err != nil {
+		if err := credential.ValidSecret(v); err != nil {
 			return err
 		}
 	}
 	values := map[string]string{
-		projectTokenKey(project, "github"):    p.GitHubToken,
-		projectTokenKey(project, "ci"):        p.CI.Token,
-		projectTokenKey(project, "telemetry"): p.TelemetryToken,
+		credential.ProjectTokenKey(project, "github"):    p.GitHubToken,
+		credential.ProjectTokenKey(project, "ci"):        p.CI.Token,
+		credential.ProjectTokenKey(project, "telemetry"): p.TelemetryToken,
 	}
 	for _, c := range p.Connections {
-		if err := validSecret(c.Token); err != nil {
+		if err := credential.ValidSecret(c.Token); err != nil {
 			return err
 		}
-		key := connectionTokenKey(project, c.ID)
+		key := credential.ConnectionTokenKey(project, c.ID)
 		values[key] = c.Token
-		values[key+":headers"] = encodeHeaders(c.Headers)
+		values[key+":headers"] = httpclient.EncodeHeaders(c.Headers)
 	}
 	p.clearTokens()
-	p.Revision = id()
+	p.Revision = identity.NewID()
 	return e.commitPlatform(project, p, values)
 }
 func SuggestedPlatform(path string) (Platform, error) {
@@ -151,7 +156,7 @@ func (p *Platform) normalizeCI() error {
 		if p.CI.URL == "" {
 			return errors.New("请填写 Jenkins 地址")
 		}
-		if err := validateEndpoint(p.CI.URL); err != nil {
+		if err := httpclient.ValidateEndpoint(p.CI.URL); err != nil {
 			return err
 		}
 		if !validJobPath(p.CI.Job) {
@@ -183,7 +188,7 @@ func (e *Engine) validateAndSave(project string, p Platform) error {
 	p.TelemetryToken = strings.TrimSpace(p.TelemetryToken)
 	for _, raw := range []string{p.Prometheus, p.Loki} {
 		if raw != "" {
-			if err := validateEndpoint(raw); err != nil {
+			if err := httpclient.ValidateEndpoint(raw); err != nil {
 				return err
 			}
 		}
@@ -232,7 +237,7 @@ func (e *Engine) validateAndSave(project string, p Platform) error {
 			seenManifest := map[string]bool{}
 			for _, raw := range v.Manifests {
 				rel := filepath.Clean(raw)
-				if !safePath(rel) || seenManifest[rel] || (strings.ToLower(filepath.Ext(rel)) != ".yaml" && strings.ToLower(filepath.Ext(rel)) != ".yml") {
+				if !workspace.SafePath(rel) || seenManifest[rel] || (strings.ToLower(filepath.Ext(rel)) != ".yaml" && strings.ToLower(filepath.Ext(rel)) != ".yml") {
 					return fmt.Errorf("环境 %s 的清单路径无效: %s", v.Name, raw)
 				}
 				info, err := os.Stat(filepath.Join(project, rel))

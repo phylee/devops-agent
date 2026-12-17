@@ -4,6 +4,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+
+	"devops-agent/internal/credential"
 )
 
 var errPlatformChanged = errors.New("平台配置已更新，请重新打开配置后再保存")
@@ -101,7 +103,7 @@ func (e *Engine) recoverPlatform(all map[string]string) error {
 	} else {
 		delete(all, pendingPlatform)
 	}
-	return writePrivateJSON(e.tokensPath(), all)
+	return credential.WritePrivateJSON(e.tokensPath(), all)
 }
 func (e *Engine) commitPlatform(project string, p Platform, values map[string]string) error {
 	e.tokenMu.Lock()
@@ -116,7 +118,7 @@ func (e *Engine) commitPlatform(project string, p Platform, values map[string]st
 	}
 	stage := stagedCredentials{Project: project, Revision: p.Revision, Values: values}
 	for _, c := range old.Connections {
-		key := connectionTokenKey(project, c.ID)
+		key := credential.ConnectionTokenKey(project, c.ID)
 		stage.Previous = append(stage.Previous, key, key+":headers")
 	}
 	b, err := json.Marshal(stage)
@@ -124,14 +126,14 @@ func (e *Engine) commitPlatform(project string, p Platform, values map[string]st
 		return err
 	}
 	all[pendingPlatform] = string(b)
-	if err = writePrivateJSON(e.tokensPath(), all); err != nil {
+	if err = credential.WritePrivateJSON(e.tokensPath(), all); err != nil {
 		return err
 	}
 	if err = put(e.db, "platform", project, p); err != nil {
 		return errors.Join(err, e.recoverPlatform(all))
 	}
 	stage.apply(all)
-	if err = writePrivateJSON(e.tokensPath(), all); err != nil {
+	if err = credential.WritePrivateJSON(e.tokensPath(), all); err != nil {
 		return errors.New("配置已提交，凭据将在下次读取时恢复，请检查磁盘空间和权限")
 	}
 	return nil

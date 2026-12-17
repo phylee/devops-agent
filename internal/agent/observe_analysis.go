@@ -6,6 +6,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"devops-agent/internal/textutil"
 )
 
 func buildFindings(env Environment, checks []Check, evs []Evidence, bases map[string]Evidence) ([]Finding, bool, bool, bool) {
@@ -107,7 +109,7 @@ func buildFindings(env Environment, checks []Check, evs []Evidence, bases map[st
 				add(check, status, fmt.Sprintf("%s 命中 %d 条", check.Title, total), ev.Value, baseline, "窗口内存在匹配日志，查看签名与样例", ev.ID)
 				for _, sig := range ev.Signatures {
 					if sig.New && len(findings) < 12 {
-						add(check, "info", "新增日志签名", strconv.Itoa(sig.Count), "", cutText(sig.Pattern, 300), ev.ID)
+						add(check, "info", "新增日志签名", strconv.Itoa(sig.Count), "", textutil.CutText(sig.Pattern, 300), ev.ID)
 						break
 					}
 				}
@@ -232,7 +234,7 @@ func nextChecks(checks []Check, evs []Evidence, bases map[string]Evidence, degra
 		}
 		for _, sig := range ev.Signatures {
 			if sig.New {
-				add("按新增日志签名定位代码入口：" + cutText(sig.Pattern, 120))
+				add("按新增日志签名定位代码入口：" + textutil.CutText(sig.Pattern, 120))
 				break
 			}
 		}

@@ -10,6 +10,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"devops-agent/internal/credential"
 )
 
 // BuildSource is a navigation hint, never an authorization or proof of success.
@@ -258,7 +260,7 @@ func (e *Engine) BuildLogs(project, input string) ([]BuildLog, error) {
 		s, err := p.jobLog(ctx, j.ID)
 		v := BuildLog{Name: j.Name, Text: s}
 		if err != nil {
-			v.Problem = redact(err.Error())
+			v.Problem = credential.Redact(err.Error())
 		}
 		out = append(out, v)
 	}
@@ -269,7 +271,7 @@ func (e *Engine) BuildLogs(project, input string) ([]BuildLog, error) {
 }
 func boundedLog(b []byte) string {
 	if len(b) > 1<<20 {
-		return redact(string(b[:1<<20])) + "\n…日志超过 1 MiB，剩余内容请到 CI 平台查看。"
+		return credential.Redact(string(b[:1<<20])) + "\n…日志超过 1 MiB，剩余内容请到 CI 平台查看。"
 	}
-	return redact(string(b))
+	return credential.Redact(string(b))
 }

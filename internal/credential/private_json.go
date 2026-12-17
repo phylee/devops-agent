@@ -1,4 +1,4 @@
-package agent
+package credential
 
 import (
 	"encoding/json"
@@ -7,7 +7,7 @@ import (
 )
 
 // writePrivateJSON 以 0600 权限原子写入配置文件。
-func writePrivateJSON(dest string, v any) error {
+func WritePrivateJSON(dest string, v any) error {
 	dir := filepath.Dir(dest)
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err

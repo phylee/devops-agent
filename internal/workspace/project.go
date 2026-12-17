@@ -1,4 +1,4 @@
-package agent
+package workspace
 
 import (
 	"bytes"
@@ -6,14 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"net"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"time"
+
+	"devops-agent/internal/credential"
 )
 
 const maxLocalFiles = 2000
@@ -22,11 +21,6 @@ type Project struct {
 	Path, Head, Changes string
 	Files               []string
 	Git                 bool
-}
-type Settings struct {
-	HasAPIKey                        bool
-	MaxSteps, Minutes, RetentionDays int
-	ModelID, Endpoint, Model         string
 }
 type limitBuffer struct {
 	bytes.Buffer
@@ -52,14 +46,14 @@ func run(ctx context.Context, dir string, input []byte, name string, args ...str
 	cmd.Stderr = &stderr
 	err := cmd.Run()
 	if err != nil {
-		return out.String(), fmt.Errorf("%s: %w %s", name, err, redact(stderr.String()))
+		return out.String(), fmt.Errorf("%s: %w %s", name, err, credential.Redact(stderr.String()))
 	}
 	if out.Len() == out.max {
 		return "", errors.New("输出超过大小限制")
 	}
 	return out.String(), nil
 }
-func git(ctx context.Context, dir string, input []byte, args ...string) (string, error) {
+func Git(ctx context.Context, dir string, input []byte, args ...string) (string, error) {
 	return run(ctx, dir, input, "git", append([]string{"-c", "core.hooksPath=/dev/null", "-c", "core.fsmonitor=false"}, args...)...)
 }
 
@@ -83,21 +77,21 @@ func Inspect(path string) (Project, error) {
 		return Project{}, errors.New("只能添加目录")
 	}
 	p := Project{Path: abs}
-	root, err := git(ctx, abs, nil, "rev-parse", "--show-toplevel")
+	root, err := Git(ctx, abs, nil, "rev-parse", "--show-toplevel")
 	if err != nil || strings.TrimSpace(root) == "" {
 		p.Files = localFiles(abs)
 		return p, nil
 	}
 	p.Path, p.Git = strings.TrimSpace(root), true
-	if head, e := git(ctx, p.Path, nil, "rev-parse", "--verify", "HEAD"); e == nil {
+	if head, e := Git(ctx, p.Path, nil, "rev-parse", "--verify", "HEAD"); e == nil {
 		p.Head = strings.TrimSpace(head)
 	}
-	if changes, e := git(ctx, p.Path, nil, "status", "--short"); e == nil {
+	if changes, e := Git(ctx, p.Path, nil, "status", "--short"); e == nil {
 		p.Changes = changes
 	}
-	if files, e := git(ctx, p.Path, nil, "ls-files", "-z"); e == nil {
+	if files, e := Git(ctx, p.Path, nil, "ls-files", "-z"); e == nil {
 		for _, f := range strings.Split(files, "\x00") {
-			if safePath(f) {
+			if SafePath(f) {
 				p.Files = append(p.Files, f)
 			}
 		}
@@ -131,7 +125,7 @@ func localFiles(dir string) []string {
 			}
 			return nil
 		}
-		if d.Type()&os.ModeSymlink != 0 || !safePath(rel) {
+		if d.Type()&os.ModeSymlink != 0 || !SafePath(rel) {
 			return nil
 		}
 		files = append(files, rel)
@@ -142,7 +136,7 @@ func localFiles(dir string) []string {
 	})
 	return files
 }
-func safePath(s string) bool {
+func SafePath(s string) bool {
 	if !filepath.IsLocal(s) || filepath.Clean(s) != s || s == "." {
 		return false
 	}
@@ -152,19 +146,4 @@ func safePath(s string) bool {
 		}
 	}
 	return true
-}
-
-var secrets = regexp.MustCompile(`(?i)(bearer\s+|(?:api[_-]?key|password|token|secret)\s*[:=]\s*["']?)[^\s"',;]+`)
-
-func redact(s string) string { return secrets.ReplaceAllString(s, "${1}[REDACTED]") }
-func validateEndpoint(raw string) error {
-	u, err := url.Parse(raw)
-	if err != nil || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-		return errors.New("端点 URL 无效")
-	}
-	local := u.Hostname() == "localhost" || net.ParseIP(u.Hostname()).IsLoopback()
-	if u.Scheme != "https" && !(local && u.Scheme == "http") {
-		return errors.New("远程端点必须使用 HTTPS")
-	}
-	return nil
 }

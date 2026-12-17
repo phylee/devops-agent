@@ -10,6 +10,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"devops-agent/internal/credential"
+	"devops-agent/internal/httpclient"
 )
 
 type Observation struct {
@@ -36,7 +39,7 @@ func (p Platform) metric(ctx context.Context, query string, at time.Time) (map[s
 		}
 	}
 	params := url.Values{"query": {query}, "time": {strconv.FormatInt(at.Unix(), 10)}}
-	err := requestWithToken(ctx, "GET", strings.TrimRight(p.Prometheus, "/")+"/api/v1/query?"+params.Encode(), p.TelemetryToken, nil, &res)
+	err := httpclient.RequestWithToken(ctx, "GET", strings.TrimRight(p.Prometheus, "/")+"/api/v1/query?"+params.Encode(), p.TelemetryToken, nil, &res)
 	if err != nil {
 		return nil, "", err
 	}
@@ -84,11 +87,11 @@ func (p Platform) observe(ctx context.Context, env Environment, at time.Time, wi
 	if withLogs && p.Loki != "" {
 		params := url.Values{"query": {fmt.Sprintf(`{service=%q,environment=%q}`, env.Service, env.Name)}, "start": {strconv.FormatInt(at.Add(-time.Duration(env.WindowMinutes)*time.Minute).UnixNano(), 10)}, "end": {strconv.FormatInt(at.UnixNano(), 10)}, "limit": {"30"}}
 		var logs json.RawMessage
-		err := requestWithToken(ctx, "GET", strings.TrimRight(p.Loki, "/")+"/loki/api/v1/query_range?"+params.Encode(), p.TelemetryToken, nil, &logs)
+		err := httpclient.RequestWithToken(ctx, "GET", strings.TrimRight(p.Loki, "/")+"/loki/api/v1/query_range?"+params.Encode(), p.TelemetryToken, nil, &logs)
 		if err != nil {
 			o.Issues = append(o.Issues, err.Error())
 		} else {
-			o.Logs = json.RawMessage(redact(string(logs)))
+			o.Logs = json.RawMessage(credential.Redact(string(logs)))
 		}
 	}
 	if o.Configured {

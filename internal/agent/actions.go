@@ -8,6 +8,11 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"devops-agent/internal/credential"
+	llm "devops-agent/internal/model"
+	"devops-agent/internal/textutil"
+	"devops-agent/internal/workspace"
 )
 
 func changedFiles(changed map[string]bool) []string {
@@ -42,7 +47,7 @@ func (e *Engine) applyAction(ctx context.Context, t *Task, root *os.Root, action
 	}
 	if path != "" {
 		path = filepath.Clean(strings.TrimSpace(path))
-		if !safePath(path) {
+		if !workspace.SafePath(path) {
 			return "路径无效或属于敏感文件"
 		}
 		lockKey, lock := e.changeLock(t.Project, path)
@@ -59,7 +64,7 @@ func (e *Engine) applyAction(ctx context.Context, t *Task, root *os.Root, action
 			}
 		}()
 		if mutation && t.ReadVersions[path] != "" {
-			current, err := localVersion(root, path)
+			current, err := workspace.LocalVersion(root, path)
 			if err != nil || current != t.ReadVersions[path] {
 				msg := "文件在读取后已变化，请重新读取再修改，避免覆盖其他会话的改动"
 				t.LiveSteps = append(t.LiveSteps, Step{Kind: "conflict", Target: path, Error: msg})
@@ -71,7 +76,7 @@ func (e *Engine) applyAction(ctx context.Context, t *Task, root *os.Root, action
 			if !mutation {
 				return
 			}
-			if version, err := localVersion(root, path); err == nil {
+			if version, err := workspace.LocalVersion(root, path); err == nil {
 				if t.ReadVersions == nil {
 					t.ReadVersions = map[string]string{}
 				}
@@ -91,17 +96,17 @@ func (e *Engine) applyAction(ctx context.Context, t *Task, root *os.Root, action
 			input = "{}"
 		}
 		// 先落一条“调用中”步骤，长耗时的 MCP 调用在界面上也能立即看到。
-		t.LiveSteps = append(t.LiveSteps, Step{Kind: "tool", Target: target, Input: cutText(redact(input), stepOutputLimit)})
+		t.LiveSteps = append(t.LiveSteps, Step{Kind: "tool", Target: target, Input: textutil.CutText(credential.Redact(input), stepOutputLimit)})
 		e.save(t, "调用 MCP 工具 "+target)
 		out, callErr := e.CallTask(ctx, t.ID, action.Tool.Server, action.Tool.Tool, action.Tool.Arguments)
 		step := &t.LiveSteps[len(t.LiveSteps)-1]
 		if callErr != nil {
-			observations += "\n工具调用失败 (" + target + "): " + redact(callErr.Error())
-			step.Error = cutText(redact(callErr.Error()), 4096)
+			observations += "\n工具调用失败 (" + target + "): " + credential.Redact(callErr.Error())
+			step.Error = textutil.CutText(credential.Redact(callErr.Error()), 4096)
 			e.save(t, "工具调用失败 "+target)
 		} else {
-			observations += "\n工具结果 (" + target + "):\n" + cutText(redact(out), toolResultLimit)
-			step.Output = cutText(redact(out), stepOutputLimit)
+			observations += "\n工具结果 (" + target + "):\n" + textutil.CutText(credential.Redact(out), toolResultLimit)
+			step.Output = textutil.CutText(credential.Redact(out), stepOutputLimit)
 			e.save(t, "完成 MCP 工具调用 "+target)
 		}
 	case action.Skill != "":
@@ -123,37 +128,37 @@ func (e *Engine) applyAction(ctx context.Context, t *Task, root *os.Root, action
 		}
 		skill, err := e.skillByVersion(binding.Name, binding.Version)
 		if err != nil {
-			observations += "\n无法加载 Skill " + action.Skill + ": " + redact(err.Error())
+			observations += "\n无法加载 Skill " + action.Skill + ": " + credential.Redact(err.Error())
 			break
 		}
 		t.Skill, t.SkillVersion = skill.Name, skill.Version
-		observations += "\n## Skill: " + skill.Name + "\n" + cutText(skill.contextText(), 65536)
+		observations += "\n## Skill: " + skill.Name + "\n" + textutil.CutText(skill.ContextText(), 65536)
 		t.LiveSteps = append(t.LiveSteps, Step{Kind: "skill", Target: skill.Name})
 		e.save(t, "加载 Skill "+skill.Name)
 	case action.Tree != nil:
 		rel := filepath.Clean(strings.TrimSpace(action.Tree.Path))
-		text, err := treeLocal(root, rel, action.Tree.Depth)
+		text, err := workspace.TreeLocal(root, rel, action.Tree.Depth)
 		if err != nil {
-			observations += "\n查看结构 " + rel + " 失败: " + redact(err.Error())
-			t.LiveSteps = append(t.LiveSteps, Step{Kind: "tree", Target: rel, Error: cutText(redact(err.Error()), 300)})
+			observations += "\n查看结构 " + rel + " 失败: " + credential.Redact(err.Error())
+			t.LiveSteps = append(t.LiveSteps, Step{Kind: "tree", Target: rel, Error: textutil.CutText(credential.Redact(err.Error()), 300)})
 			e.save(t, "查看结构失败 "+rel)
 		} else {
 			observations += "\n## 项目结构 " + rel + "\n" + text
-			t.LiveSteps = append(t.LiveSteps, Step{Kind: "tree", Target: rel, Output: cutText(text, stepOutputLimit)})
+			t.LiveSteps = append(t.LiveSteps, Step{Kind: "tree", Target: rel, Output: textutil.CutText(text, stepOutputLimit)})
 			e.save(t, "查看结构 "+rel)
 		}
 	case action.Edit != nil:
 		rel := filepath.Clean(strings.TrimSpace(action.Edit.Path))
 		msg, err := e.recordChange(t, root, rel, action)
 		if err != nil {
-			observations += "\n编辑 " + rel + " 失败: " + redact(err.Error())
-			t.LiveSteps = append(t.LiveSteps, Step{Kind: "edit", Target: rel, Error: cutText(redact(err.Error()), 300)})
+			observations += "\n编辑 " + rel + " 失败: " + credential.Redact(err.Error())
+			t.LiveSteps = append(t.LiveSteps, Step{Kind: "edit", Target: rel, Error: textutil.CutText(credential.Redact(err.Error()), 300)})
 			e.save(t, "编辑文件失败 "+rel)
 		} else {
 			changed[rel] = true
 			observations += "\n" + msg
 			input, _ := json.MarshalIndent(action.Edit, "", "  ")
-			t.LiveSteps = append(t.LiveSteps, Step{Kind: "edit", Target: rel, Input: cutText(redact(string(input)), stepOutputLimit), Output: msg})
+			t.LiveSteps = append(t.LiveSteps, Step{Kind: "edit", Target: rel, Input: textutil.CutText(credential.Redact(string(input)), stepOutputLimit), Output: msg})
 			e.save(t, "编辑文件 "+rel)
 		}
 	case action.Write != nil:
@@ -161,33 +166,33 @@ func (e *Engine) applyAction(ctx context.Context, t *Task, root *os.Root, action
 		n := len(action.Write.Content)
 		_, err := e.recordChange(t, root, rel, action)
 		if err != nil {
-			observations += "\n写入 " + rel + " 失败: " + redact(err.Error())
-			t.LiveSteps = append(t.LiveSteps, Step{Kind: "write", Target: rel, Error: cutText(redact(err.Error()), 300)})
+			observations += "\n写入 " + rel + " 失败: " + credential.Redact(err.Error())
+			t.LiveSteps = append(t.LiveSteps, Step{Kind: "write", Target: rel, Error: textutil.CutText(credential.Redact(err.Error()), 300)})
 			e.save(t, "写入文件失败 "+rel)
 		} else {
 			changed[rel] = true
 			observations += fmt.Sprintf("\n已写入 %s（%d 字节）。", rel, n)
 			input, _ := json.MarshalIndent(map[string]string{"path": rel, "content": action.Write.Content}, "", "  ")
-			t.LiveSteps = append(t.LiveSteps, Step{Kind: "write", Target: rel, Detail: fmt.Sprintf("%d 字节", n), Input: cutText(redact(string(input)), stepOutputLimit), Output: fmt.Sprintf("已写入 %s（%d 字节）", rel, n)})
+			t.LiveSteps = append(t.LiveSteps, Step{Kind: "write", Target: rel, Detail: fmt.Sprintf("%d 字节", n), Input: textutil.CutText(credential.Redact(string(input)), stepOutputLimit), Output: fmt.Sprintf("已写入 %s（%d 字节）", rel, n)})
 			e.save(t, "写入文件 "+rel)
 		}
 	case action.Search != "":
-		text, err := searchLocal(ctx, t, action.Search)
+		text, err := workspace.SearchLocal(ctx, t.Project, action.Search)
 		if err != nil {
-			observations += "\n搜索 " + action.Search + " 失败: " + redact(err.Error())
-			t.LiveSteps = append(t.LiveSteps, Step{Kind: "search", Target: action.Search, Error: cutText(redact(err.Error()), 300)})
+			observations += "\n搜索 " + action.Search + " 失败: " + credential.Redact(err.Error())
+			t.LiveSteps = append(t.LiveSteps, Step{Kind: "search", Target: action.Search, Error: textutil.CutText(credential.Redact(err.Error()), 300)})
 			e.save(t, "搜索失败 "+action.Search)
 		} else {
-			observations += "\n## 搜索 " + action.Search + "\n" + redact(text)
-			t.LiveSteps = append(t.LiveSteps, Step{Kind: "search", Target: action.Search, Output: cutText(text, stepOutputLimit)})
+			observations += "\n## 搜索 " + action.Search + "\n" + credential.Redact(text)
+			t.LiveSteps = append(t.LiveSteps, Step{Kind: "search", Target: action.Search, Output: textutil.CutText(text, stepOutputLimit)})
 			e.save(t, "搜索 "+action.Search)
 		}
 	case action.Read != "":
 		rel := filepath.Clean(strings.TrimSpace(action.Read))
-		text, version, err := readLocalSnapshot(root, rel)
+		text, version, err := workspace.ReadLocalSnapshot(root, rel)
 		if err != nil {
-			observations += "\n读取 " + rel + " 失败: " + redact(err.Error())
-			t.LiveSteps = append(t.LiveSteps, Step{Kind: "read", Target: rel, Error: cutText(redact(err.Error()), 300)})
+			observations += "\n读取 " + rel + " 失败: " + credential.Redact(err.Error())
+			t.LiveSteps = append(t.LiveSteps, Step{Kind: "read", Target: rel, Error: textutil.CutText(credential.Redact(err.Error()), 300)})
 			e.save(t, "读取文件失败 "+rel)
 		} else {
 			if t.ReadVersions == nil {
@@ -195,26 +200,26 @@ func (e *Engine) applyAction(ctx context.Context, t *Task, root *os.Root, action
 			}
 			t.ReadVersions[rel] = version
 			observations += "\n## 文件 " + rel + "\n" + text
-			t.LiveSteps = append(t.LiveSteps, Step{Kind: "read", Target: rel, Detail: fmt.Sprintf("%d 行", strings.Count(text, "\n")+1), Output: cutText(text, stepOutputLimit)})
+			t.LiveSteps = append(t.LiveSteps, Step{Kind: "read", Target: rel, Detail: fmt.Sprintf("%d 行", strings.Count(text, "\n")+1), Output: textutil.CutText(text, stepOutputLimit)})
 			e.save(t, "读取文件 "+rel)
 		}
 	case action.List != "":
 		rel := filepath.Clean(strings.TrimSpace(action.List))
-		items, err := listLocal(root, rel)
+		items, err := workspace.ListLocal(root, rel)
 		if err != nil {
-			observations += "\n列出 " + rel + " 失败: " + redact(err.Error())
-			t.LiveSteps = append(t.LiveSteps, Step{Kind: "list", Target: rel, Error: cutText(redact(err.Error()), 300)})
+			observations += "\n列出 " + rel + " 失败: " + credential.Redact(err.Error())
+			t.LiveSteps = append(t.LiveSteps, Step{Kind: "list", Target: rel, Error: textutil.CutText(credential.Redact(err.Error()), 300)})
 			e.save(t, "列出目录失败 "+rel)
 		} else {
 			observations += "\n## 目录 " + rel + "\n" + strings.Join(items, "\n")
-			t.LiveSteps = append(t.LiveSteps, Step{Kind: "list", Target: rel, Detail: fmt.Sprintf("%d 项", len(items)), Output: cutText(strings.Join(items, "\n"), stepOutputLimit)})
+			t.LiveSteps = append(t.LiveSteps, Step{Kind: "list", Target: rel, Detail: fmt.Sprintf("%d 项", len(items)), Output: textutil.CutText(strings.Join(items, "\n"), stepOutputLimit)})
 			e.save(t, "列出目录 "+rel)
 		}
 	case action.Delete != "":
 		rel := filepath.Clean(strings.TrimSpace(action.Delete))
 		if _, err := e.recordChange(t, root, rel, action); err != nil {
-			observations += "\n删除 " + rel + " 失败: " + redact(err.Error())
-			t.LiveSteps = append(t.LiveSteps, Step{Kind: "delete", Target: rel, Error: cutText(redact(err.Error()), 300)})
+			observations += "\n删除 " + rel + " 失败: " + credential.Redact(err.Error())
+			t.LiveSteps = append(t.LiveSteps, Step{Kind: "delete", Target: rel, Error: textutil.CutText(credential.Redact(err.Error()), 300)})
 			e.save(t, "删除文件失败 "+rel)
 		} else {
 			changed[rel] = true
@@ -229,7 +234,7 @@ func (e *Engine) applyAction(ctx context.Context, t *Task, root *os.Root, action
 // compactMessages 把较早的工具结果压缩成短摘要，防止原生工具调用协议把
 // 整个会话撑爆模型上下文。保留 tool_call_id，配对关系不变；最近的几条结果
 // 优先保留完整内容。
-func compactMessages(messages []chatMessage, limit int) {
+func compactMessages(messages []llm.ChatMessage, limit int) {
 	total := 0
 	for _, m := range messages {
 		total += len(m.Content)

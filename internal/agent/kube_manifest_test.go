@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"devops-agent/internal/workspace"
 )
 
 func TestKubeManifestReleaseAndRollback(t *testing.T) {
@@ -78,7 +80,7 @@ func kubeProject(t *testing.T, image string) string {
 	ctx := context.Background()
 	cmd := func(args ...string) {
 		t.Helper()
-		if _, err := git(ctx, dir, nil, args...); err != nil {
+		if _, err := workspace.Git(ctx, dir, nil, args...); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -117,10 +119,10 @@ spec:
 func editKubeProject(t *testing.T, dir, image string) {
 	t.Helper()
 	writeKubeManifest(t, dir, image)
-	if _, err := git(context.Background(), dir, nil, "add", kubeManifestFile); err != nil {
+	if _, err := workspace.Git(context.Background(), dir, nil, "add", kubeManifestFile); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := git(context.Background(), dir, nil, "-c", "user.name=Test", "-c", "user.email=test@localhost", "commit", "-qm", "change"); err != nil {
+	if _, err := workspace.Git(context.Background(), dir, nil, "-c", "user.name=Test", "-c", "user.email=test@localhost", "commit", "-qm", "change"); err != nil {
 		t.Fatal(err)
 	}
 }

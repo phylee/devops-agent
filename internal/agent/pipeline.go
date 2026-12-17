@@ -13,6 +13,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"devops-agent/internal/credential"
+	"devops-agent/internal/httpclient"
 )
 
 type PipelineConfig struct {
@@ -41,11 +44,11 @@ func (c PipelineConfig) validate() error {
 			return errors.New("流水线接口地址无效")
 		}
 		u.RawQuery = ""
-		if err := validateEndpoint(u.String()); err != nil {
+		if err := httpclient.ValidateEndpoint(u.String()); err != nil {
 			return err
 		}
 	}
-	if err := validSecret(c.Token); err != nil {
+	if err := credential.ValidSecret(c.Token); err != nil {
 		return err
 	}
 	if (c.SuccessPath == "") != (c.SuccessValue == "") {
@@ -227,7 +230,7 @@ func (c PipelineConfig) headers(history bool) (map[string]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err = validateHeaders(h, token); err != nil {
+	if err = httpclient.ValidateHeaders(h, token); err != nil {
 		return nil, err
 	}
 	if token != "" {

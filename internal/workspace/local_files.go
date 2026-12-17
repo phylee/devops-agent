@@ -1,4 +1,4 @@
-package agent
+package workspace
 
 import (
 	"errors"
@@ -8,12 +8,14 @@ import (
 	"strings"
 
 	"golang.org/x/sys/unix"
+
+	"devops-agent/internal/identity"
 )
 
 // Open every component relative to an already-open directory, without following
 // symlinks. A separate Lstat check would allow a link swap before Open.
-func localParent(root *os.Root, rel string, create bool) (*os.File, string, error) {
-	if rel != "." && !safePath(rel) {
+func LocalParent(root *os.Root, rel string, create bool) (*os.File, string, error) {
+	if rel != "." && !SafePath(rel) {
 		return nil, "", errors.New("路径无效或属于敏感文件")
 	}
 	dir, err := root.Open(".")
@@ -39,8 +41,8 @@ func localParent(root *os.Root, rel string, create bool) (*os.File, string, erro
 	return dir, parts[len(parts)-1], nil
 }
 
-func openLocalFile(root *os.Root, rel string) (*os.File, error) {
-	dir, name, err := localParent(root, rel, false)
+func OpenLocalFile(root *os.Root, rel string) (*os.File, error) {
+	dir, name, err := LocalParent(root, rel, false)
 	if err != nil {
 		return nil, err
 	}
@@ -58,8 +60,8 @@ func openLocalAt(dir *os.File, name string) (*os.File, error) {
 
 // Version hashes are deliberately computed before redaction. Prefixing also
 // invalidates persisted hashes produced by older versions of the client.
-func localVersion(root *os.Root, rel string) (string, error) {
-	f, err := openLocalFile(root, rel)
+func LocalVersion(root *os.Root, rel string) (string, error) {
+	f, err := OpenLocalFile(root, rel)
 	if err != nil {
 		return "", err
 	}
@@ -78,15 +80,15 @@ func localVersion(root *os.Root, rel string) (string, error) {
 	if len(b) > 512<<10 {
 		return "", errors.New("文件超过 512 KB")
 	}
-	return "raw-sha256:" + digest(b), nil
+	return "raw-sha256:" + identity.Digest(b), nil
 }
 
 // Stage in the destination directory; failed writes never truncate the target.
 func atomicLocalWrite(dir *os.File, name string, perm os.FileMode, write func(*os.File) (int, error)) (int, error) {
-	return stageLocalWrite(dir, perm, write, func(tmp string) error { return unix.Renameat(int(dir.Fd()), tmp, int(dir.Fd()), name) })
+	return StageLocalWrite(dir, perm, write, func(tmp string) error { return unix.Renameat(int(dir.Fd()), tmp, int(dir.Fd()), name) })
 }
-func stageLocalWrite(dir *os.File, perm os.FileMode, write func(*os.File) (int, error), commit func(string) error) (int, error) {
-	tmp := ".devops-agent-write-" + id()
+func StageLocalWrite(dir *os.File, perm os.FileMode, write func(*os.File) (int, error), commit func(string) error) (int, error) {
+	tmp := ".devops-agent-write-" + identity.NewID()
 	fd, err := unix.Openat(int(dir.Fd()), tmp, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0600)
 	if err != nil {
 		return 0, err
@@ -113,8 +115,8 @@ func stageLocalWrite(dir *os.File, perm os.FileMode, write func(*os.File) (int, 
 	return n, nil
 }
 
-func writeLocal(root *os.Root, rel, content string) (int, error) {
-	if !safePath(rel) {
+func WriteLocal(root *os.Root, rel, content string) (int, error) {
+	if !SafePath(rel) {
 		return 0, errors.New("路径无效或属于敏感文件")
 	}
 	if len(content) > 512<<10 {
@@ -123,7 +125,7 @@ func writeLocal(root *os.Root, rel, content string) (int, error) {
 	if strings.ContainsRune(content, 0) {
 		return 0, errors.New("内容包含二进制数据")
 	}
-	dir, name, err := localParent(root, rel, true)
+	dir, name, err := LocalParent(root, rel, true)
 	if err != nil {
 		return 0, err
 	}
@@ -146,11 +148,11 @@ func writeLocal(root *os.Root, rel, content string) (int, error) {
 	return atomicLocalWrite(dir, name, perm, func(f *os.File) (int, error) { return f.WriteString(content) })
 }
 
-func deleteLocal(root *os.Root, rel string) error {
-	if !safePath(rel) {
+func DeleteLocal(root *os.Root, rel string) error {
+	if !SafePath(rel) {
 		return errors.New("路径无效或属于敏感文件")
 	}
-	dir, name, err := localParent(root, rel, false)
+	dir, name, err := LocalParent(root, rel, false)
 	if err != nil {
 		return err
 	}

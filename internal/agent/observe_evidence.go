@@ -6,13 +6,18 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"devops-agent/internal/credential"
+	"devops-agent/internal/httpclient"
+	"devops-agent/internal/identity"
+	"devops-agent/internal/textutil"
 )
 
 func runEvidence(ctx context.Context, conn Connection, env Environment, check Check, evidenceID string, from, to time.Time) Evidence {
 	ev := Evidence{
 		ID: evidenceID, Check: check.ID, Title: check.Title, Kind: check.Kind,
 		Source: conn.Kind, From: from.UTC().Format(time.RFC3339), To: to.UTC().Format(time.RFC3339),
-		Query: cutText(check.Query, 2048), QueryHash: digest([]byte(check.Query))[:16], Status: "ok",
+		Query: textutil.CutText(check.Query, 2048), QueryHash: identity.Digest([]byte(check.Query))[:16], Status: "ok",
 	}
 	qctx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
@@ -52,11 +57,11 @@ func runEvidence(ctx context.Context, conn Connection, env Environment, check Ch
 		}
 		for i := range res.Lines {
 			line := &res.Lines[i]
-			line.Line = redact(maskHeaders(line.Line, conn.Headers))
+			line.Line = credential.Redact(httpclient.MaskHeaders(line.Line, conn.Headers))
 			if conn.Token != "" {
 				line.Line = strings.ReplaceAll(line.Line, conn.Token, "[REDACTED]")
 			}
-			line.Level = redact(line.Level)
+			line.Level = credential.Redact(line.Level)
 		}
 		ev.lines = res.Lines
 		ev.Samples = res.Total
@@ -77,7 +82,7 @@ func (e *Engine) changeEvidence(ctx context.Context, project string, env Environ
 		ID: check.ID, Check: check.ID, Title: check.Title, Kind: "change", Source: "local",
 		From: from.UTC().Format(time.RFC3339), To: to.UTC().Format(time.RFC3339),
 		Status: "ok", Value: strconv.Itoa(len(events)), Samples: len(events),
-		QueryHash: digest([]byte("change"))[:16],
+		QueryHash: identity.Digest([]byte("change"))[:16],
 	}
 	if len(events) > 0 {
 		lines := make([]string, 0, len(events))
@@ -87,7 +92,7 @@ func (e *Engine) changeEvidence(ctx context.Context, project string, env Environ
 			}
 			lines = append(lines, ev.At+" "+ev.Kind+" "+ev.Title)
 		}
-		ev.Preview = cutText(redact(strings.Join(lines, "\n")), evidenceTextLimit)
+		ev.Preview = textutil.CutText(credential.Redact(strings.Join(lines, "\n")), evidenceTextLimit)
 	}
 	return ev
 }
@@ -131,7 +136,7 @@ func releaseOrigin(r Release) string {
 	if r.SourceRun == "" {
 		return ""
 	}
-	return " · 来源构建 " + redact(r.SourceRun)
+	return " · 来源构建 " + credential.Redact(r.SourceRun)
 }
 
 func relatedReleases(e *Engine, project string, env Environment, evs []Evidence) []string {
@@ -170,5 +175,5 @@ func logPreview(lines []LogLine) string {
 		parts = append(parts, l.Line)
 		out = append(out, strings.Join(parts, " "))
 	}
-	return cutText(redact(strings.Join(out, "\n")), evidenceTextLimit)
+	return textutil.CutText(credential.Redact(strings.Join(out, "\n")), evidenceTextLimit)
 }

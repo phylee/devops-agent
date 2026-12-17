@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"devops-agent/internal/httpclient"
 )
 
 func (c Connection) promMetric(ctx context.Context, expr string, at time.Time) ([]metricSample, error) {
@@ -30,7 +32,7 @@ func (c Connection) promMetric(ctx context.Context, expr string, at time.Time) (
 	}
 	if res.Status != "success" {
 		if res.Error != "" {
-			return nil, errors.New(maskHeaders(res.Error, headers))
+			return nil, errors.New(httpclient.MaskHeaders(res.Error, headers))
 		}
 		return nil, errors.New("Prometheus 查询未返回 success")
 	}

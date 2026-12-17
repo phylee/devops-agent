@@ -8,6 +8,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"devops-agent/internal/credential"
+	llm "devops-agent/internal/model"
 )
 
 func TestProviderGroupingAndEdit(t *testing.T) {
@@ -78,17 +81,17 @@ func TestProviderDefaultSelection(t *testing.T) {
 
 func TestProviderDiskMigration(t *testing.T) {
 	e := engine(t)
-	legacy := modelsFile{Active: "two", MaxSteps: 42, Models: []storedModel{
+	legacy := llm.ModelsFile{Active: "two", MaxSteps: 42, Models: []llm.StoredModel{
 		{ID: "one", Endpoint: "https://example.org", Model: "a", APIKey: "shared-secret"},
 		{ID: "two", Endpoint: "https://example.org", Model: "b", APIKey: "shared-secret"},
 	}}
-	if err := writePrivateJSON(e.modelsPath(), legacy); err != nil {
+	if err := credential.WritePrivateJSON(e.ModelsPath(), legacy); err != nil {
 		t.Fatal(err)
 	}
-	if err := e.migrateModels(); err != nil {
+	if err := e.MigrateModels(); err != nil {
 		t.Fatal(err)
 	}
-	b, err := os.ReadFile(e.modelsPath())
+	b, err := os.ReadFile(e.ModelsPath())
 	if err != nil || strings.Count(string(b), "shared-secret") != 1 {
 		t.Fatal("expected one key", err)
 	}
@@ -132,12 +135,12 @@ func TestProviderNetworkOptions(t *testing.T) {
 	if err != nil || len(ids) != 1 {
 		t.Fatal(ids, err)
 	}
-	client, err := opts.client(time.Minute)
+	client, err := opts.Client(time.Minute)
 	if err != nil || client.Timeout != 9*time.Second {
 		t.Fatal(err)
 	}
 	for _, bad := range []ProviderNetwork{{Proxy: "http://user:pass@localhost:8080"}, {TimeoutSeconds: -1}} {
-		if _, err := bad.client(time.Minute); err == nil {
+		if _, err := bad.Client(time.Minute); err == nil {
 			t.Fatal("invalid network options accepted")
 		}
 	}

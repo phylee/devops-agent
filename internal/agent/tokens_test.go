@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"devops-agent/internal/identity"
 )
 
 // storedRow 返回 SQLite 里某个对象的原始 JSON，用来确认凭据没有写进数据库。
@@ -73,7 +75,7 @@ func TestServerTokensStayOutOfDatabase(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	task := Task{Request: Request{Project: "repo"}, ID: id(), Tools: grants}
+	task := Task{Request: Request{Project: "repo"}, ID: identity.NewID(), Tools: grants}
 	if err = e.save(&task, "start"); err != nil {
 		t.Fatal(err)
 	}

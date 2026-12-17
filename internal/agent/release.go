@@ -3,6 +3,8 @@ package agent
 import (
 	"encoding/json"
 	"errors"
+
+	"devops-agent/internal/identity"
 )
 
 type ResourceApply struct {
@@ -29,7 +31,7 @@ type Release struct {
 	Rollout                                                                                                                                               WorkloadStatus
 }
 
-func hashValue(v any) string { b, _ := json.Marshal(v); return digest(b) }
+func hashValue(v any) string { b, _ := json.Marshal(v); return identity.Digest(b) }
 
 // ReleaseSummary limits history responses to fields used by cards and approvals.
 type ReleaseSummary struct {

@@ -6,6 +6,9 @@ import (
 	"net/http"
 	"os"
 	"strings"
+
+	"devops-agent/internal/credential"
+	"devops-agent/internal/identity"
 )
 
 // A CI pipeline pins the destination but resolves credentials from the project at run time.
@@ -140,16 +143,16 @@ func (e *Engine) SaveDefinition(project string, d PipelineDefinition) (string, e
 		}
 	}
 	if d.ID == "" {
-		d.ID = id()
+		d.ID = identity.NewID()
 		index = len(items)
 		items = append(items, d)
 	}
 	if index < 0 {
 		return "", errPipelineChanged
 	}
-	d.Revision = id()
+	d.Revision = identity.NewID()
 	items[index] = d
-	return d.ID, writePrivateJSON(e.pipelineFile(project), pipelineCatalog{items})
+	return d.ID, credential.WritePrivateJSON(e.pipelineFile(project), pipelineCatalog{items})
 }
 
 func (e *Engine) DeletePipeline(project, key, revision string) error {
@@ -161,7 +164,7 @@ func (e *Engine) DeletePipeline(project, key, revision string) error {
 	}
 	for i, v := range items {
 		if v.ID == key && v.Revision == revision {
-			return writePrivateJSON(e.pipelineFile(project), pipelineCatalog{append(items[:i], items[i+1:]...)})
+			return credential.WritePrivateJSON(e.pipelineFile(project), pipelineCatalog{append(items[:i], items[i+1:]...)})
 		}
 	}
 	return errPipelineChanged

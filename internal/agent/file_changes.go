@@ -16,6 +16,10 @@ import (
 
 	"github.com/pmezard/go-difflib/difflib"
 	"golang.org/x/sys/unix"
+
+	"devops-agent/internal/credential"
+	"devops-agent/internal/identity"
+	"devops-agent/internal/workspace"
 )
 
 type fileImage struct {
@@ -42,7 +46,7 @@ func (e *Engine) changeLock(project, path string) (string, *sync.Mutex) {
 }
 func readImage(root *os.Root, path string) (fileImage, error) {
 	var state fileImage
-	f, err := openLocalFile(root, path)
+	f, err := workspace.OpenLocalFile(root, path)
 	if errors.Is(err, os.ErrNotExist) {
 		return state, nil
 	}
@@ -84,9 +88,9 @@ func replaceImage(root *os.Root, path string, from, to fileImage) error {
 		return err
 	}
 	if !to.Exists {
-		return deleteLocal(root, path)
+		return workspace.DeleteLocal(root, path)
 	}
-	dir, name, err := localParent(root, path, true)
+	dir, name, err := workspace.LocalParent(root, path, true)
 	if err != nil {
 		return err
 	}
@@ -94,7 +98,7 @@ func replaceImage(root *os.Root, path string, from, to fileImage) error {
 	if to.Directory {
 		return unix.Mkdirat(int(dir.Fd()), name, uint32(to.Mode))
 	}
-	_, err = stageLocalWrite(dir, to.Mode, func(f *os.File) (int, error) { return f.Write(to.Data) }, func(tmp string) error {
+	_, err = workspace.StageLocalWrite(dir, to.Mode, func(f *os.File) (int, error) { return f.Write(to.Data) }, func(tmp string) error {
 		fd := int(dir.Fd())
 		if !from.Exists {
 			// Do not replace a file that appeared after preflight.
@@ -163,7 +167,7 @@ func (e *Engine) recordChange(t *Task, root *os.Root, path string, a agentAction
 	if err != nil {
 		return "", err
 	}
-	if v := t.ReadVersions[path]; v != "" && (!before.Exists || v != "raw-sha256:"+digest(before.Data)) {
+	if v := t.ReadVersions[path]; v != "" && (!before.Exists || v != "raw-sha256:"+identity.Digest(before.Data)) {
 		return "", errors.New("文件已变化，请重新读取")
 	}
 	after := before
@@ -187,7 +191,7 @@ func (e *Engine) recordChange(t *Task, root *os.Root, path string, a agentAction
 				return "", os.ErrNotExist
 			}
 			var how string
-			text, how, err = editedText(before.Data, a.Edit)
+			text, how, err = workspace.EditedText(before.Data, a.Edit)
 			if err != nil {
 				return "", err
 			}
@@ -275,7 +279,7 @@ func (e *Engine) FileDiff(project, id string, turn int, path string) (FileDiff, 
 		out.Patch = "二进制文件，不显示内容"
 		return out, nil
 	}
-	old, newText := redact(string(c.Before.Data)), redact(string(c.After.Data))
+	old, newText := credential.Redact(string(c.Before.Data)), credential.Redact(string(c.After.Data))
 	lines := func(s string) []string {
 		if s == "" {
 			return nil
@@ -335,7 +339,7 @@ func (e *Engine) UndoFiles(project, id string, turn int, only string) error {
 	locks := map[string]*sync.Mutex{}
 	var keys []string
 	for _, path := range paths {
-		if !safePath(path) {
+		if !workspace.SafePath(path) {
 			return errors.New("文件路径无效")
 		}
 		key, lock := e.changeLock(project, path)
@@ -394,7 +398,7 @@ func (e *Engine) UndoFiles(project, id string, turn int, only string) error {
 		t.History.Summary = ""
 	}
 	t.updateHistory(false)
-	t.Updated = now()
+	t.Updated = identity.Now()
 	if err = put(tx, "task", id, t); err != nil {
 		return err
 	}

@@ -5,6 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"time"
+
+	"devops-agent/internal/identity"
+	llm "devops-agent/internal/model"
 )
 
 type TaskSummary struct {
@@ -113,7 +116,7 @@ func (e *Engine) ArchiveTask(project, id string, archived bool) error {
 	}
 	t.ArchivedAt = ""
 	if archived {
-		t.ArchivedAt = now()
+		t.ArchivedAt = identity.Now()
 	}
 	return e.save(&t, "更新会话归档状态")
 }
@@ -155,7 +158,7 @@ func (e *Engine) pruneArchivedTasks(at time.Time) error {
 		return err
 	}
 	defer tx.Rollback()
-	cutoff := at.AddDate(0, 0, -defaultSettings().RetentionDays).UTC().Format(time.RFC3339Nano)
+	cutoff := at.AddDate(0, 0, -llm.DefaultSettings().RetentionDays).UTC().Format(time.RFC3339Nano)
 	predicate := `kind='task' AND COALESCE(json_extract(data,'$.ArchivedAt'),'')!='' AND json_extract(data,'$.ArchivedAt')<? AND COALESCE(json_extract(data,'$.Status'),'') NOT IN ('运行中','待恢复')`
 	if _, err = tx.Exec("DELETE FROM events WHERE task IN (SELECT id FROM objects WHERE "+predicate+")", cutoff); err != nil {
 		return err

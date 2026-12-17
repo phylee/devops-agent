@@ -11,6 +11,8 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+
+	llm "devops-agent/internal/model"
 )
 
 func TestTriggerBuildAndHistory(t *testing.T) {
@@ -102,9 +104,9 @@ func TestConcurrentSessionStaleWrite(t *testing.T) {
 	a := Task{ID: "a", Request: Request{Project: dir}}
 	b := Task{ID: "b", Request: Request{Project: dir}}
 	act := func(task *Task, name, args string) string {
-		var call chatToolCall
+		var call llm.ChatToolCall
 		call.Function.Name = name
-		call.Function.Arguments = toolCallArguments(args)
+		call.Function.Arguments = llm.ToolCallArguments(args)
 		action, err := actionFromToolCall(call)
 		if err != nil {
 			t.Fatal(err)

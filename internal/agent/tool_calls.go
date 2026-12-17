@@ -5,6 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	llm "devops-agent/internal/model"
+	"devops-agent/internal/workspace"
 )
 
 // actionSet 判断模型给出的 JSON 对象是否包含至少一个可执行动作。
@@ -15,7 +18,7 @@ func actionSet(a agentAction) bool {
 
 // actionFromToolCall 把原生 function call 转成内部动作。参数用 JSON 字符串返回，
 // 这里做一次宽松解析，兼容 arguments 为空或带未转义换行的情况。
-func actionFromToolCall(call chatToolCall) (agentAction, error) {
+func actionFromToolCall(call llm.ChatToolCall) (agentAction, error) {
 	name := strings.TrimSpace(call.Function.Name)
 	raw := strings.TrimSpace(string(call.Function.Arguments))
 	if raw == "" {
@@ -52,7 +55,7 @@ func actionFromToolCall(call chatToolCall) (agentAction, error) {
 		}
 		return agentAction{Write: &localWrite{Path: in.Path, Content: in.Content}}, nil
 	case "edit":
-		var in localEdit
+		var in workspace.LocalEdit
 		if err := decode(&in); err != nil {
 			return agentAction{}, err
 		}
@@ -152,7 +155,7 @@ func looksLikeDSML(s string) bool {
 
 // toolsUnsupported 判断端点是否因为不支持 tools 参数而拒绝了请求。
 func toolsUnsupported(err error) bool {
-	var he *modelHTTPError
+	var he *llm.ModelHTTPError
 	if !errors.As(err, &he) {
 		return false
 	}

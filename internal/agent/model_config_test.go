@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	llm "devops-agent/internal/model"
 )
 
 func TestModelConfigLifecycle(t *testing.T) {
@@ -27,11 +29,11 @@ func TestModelConfigLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	info, err := os.Stat(e.modelsPath())
+	info, err := os.Stat(e.ModelsPath())
 	if err != nil || info.Mode().Perm() != 0600 {
 		t.Fatalf("private config: %v %v", info, err)
 	}
-	raw, err := os.ReadFile(e.modelsPath())
+	raw, err := os.ReadFile(e.ModelsPath())
 	if err != nil || !strings.Contains(string(raw), first) {
 		t.Fatal("missing file credential")
 	}
@@ -58,11 +60,11 @@ func TestModelConfigLifecycle(t *testing.T) {
 		t.Fatalf("switched model: %+v %v", s, err)
 	}
 	ctx := context.Background()
-	token, err := e.modelToken(b.ID, b.Endpoint)
+	token, err := e.ModelToken(b.ID, b.Endpoint)
 	if err != nil || token != first {
 		t.Fatal("wrong token for active model", err)
 	}
-	if token, err = e.modelToken(a.ID, a.Endpoint); err != nil || token != "" {
+	if token, err = e.ModelToken(a.ID, a.Endpoint); err != nil || token != "" {
 		t.Fatal("tokens must not leak across models", err)
 	}
 	if _, err := e.SaveModel(Model{ID: b.ID, Name: b.Name, Endpoint: "https://other.example/v1", Model: b.Model}, "", false); err == nil {
@@ -83,7 +85,7 @@ func TestModelConfigLifecycle(t *testing.T) {
 		}
 		return &http.Response{StatusCode: 200, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"choices":[{"message":{"content":"ok"}}]}`))}, nil
 	})
-	if result, err := e.chat(ctx, Settings{ModelID: b.ID, Endpoint: b.Endpoint, Model: "fixture"}, []chatMessage{{Role: "system", Content: "system"}, {Role: "user", Content: "hello"}}); err != nil || result != "ok" {
+	if result, err := e.Chat(ctx, Settings{ModelID: b.ID, Endpoint: b.Endpoint, Model: "fixture"}, []llm.ChatMessage{{Role: "system", Content: "system"}, {Role: "user", Content: "hello"}}); err != nil || result != "ok" {
 		t.Fatal(result, err)
 	}
 	http.DefaultTransport = oldTransport
@@ -94,7 +96,7 @@ func TestModelConfigLifecycle(t *testing.T) {
 	if err != nil || s.ModelID != a.ID || s.Endpoint != a.Endpoint {
 		t.Fatalf("fallback after removal: %+v %v", s, err)
 	}
-	if _, err := e.modelToken(b.ID, b.Endpoint); err == nil {
+	if _, err := e.ModelToken(b.ID, b.Endpoint); err == nil {
 		t.Fatal("removed model still usable")
 	}
 	if _, err := e.SaveModel(Model{ID: a.ID, Name: a.Name, Endpoint: a.Endpoint, Model: a.Model}, "", true); err != nil {

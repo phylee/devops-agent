@@ -6,6 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+
+	"devops-agent/internal/credential"
+	"devops-agent/internal/textutil"
+	"devops-agent/internal/workspace"
 )
 
 type toolArguments map[string]any
@@ -53,29 +57,22 @@ type localWrite struct {
 	Content string `json:"content"`
 }
 
-type localEdit struct {
-	Path    string `json:"path"`
-	Find    string `json:"find"`
-	Replace string `json:"replace"`
-	Line    int    `json:"line"`
-}
-
 type treeRequest struct {
 	Path  string `json:"path"`
 	Depth int    `json:"depth"`
 }
 
 type agentAction struct {
-	Reply  string       `json:"reply"`
-	Tree   *treeRequest `json:"tree"`
-	Edit   *localEdit   `json:"edit"`
-	List   string       `json:"list"`
-	Read   string       `json:"read"`
-	Search string       `json:"search"`
-	Write  *localWrite  `json:"write"`
-	Delete string       `json:"delete"`
-	Skill  string       `json:"skill"`
-	Tool   *toolRequest `json:"tool"`
+	Reply  string               `json:"reply"`
+	Tree   *treeRequest         `json:"tree"`
+	Edit   *workspace.LocalEdit `json:"edit"`
+	List   string               `json:"list"`
+	Read   string               `json:"read"`
+	Search string               `json:"search"`
+	Write  *localWrite          `json:"write"`
+	Delete string               `json:"delete"`
+	Skill  string               `json:"skill"`
+	Tool   *toolRequest         `json:"tool"`
 }
 
 func parseAction(content string) (agentAction, error) {
@@ -103,12 +100,12 @@ func parseAction(content string) (agentAction, error) {
 		offset = start + 1
 	}
 	if lastErr != nil {
-		return agentAction{}, fmt.Errorf("模型返回的 JSON 无法解析：%v；原文片段：%s", lastErr, cutText(redact(bad), 500))
+		return agentAction{}, fmt.Errorf("模型返回的 JSON 无法解析：%v；原文片段：%s", lastErr, textutil.CutText(credential.Redact(bad), 500))
 	}
 	if strings.Contains(raw, "{") {
-		return agentAction{}, errors.New("模型返回的 JSON 不完整；原文片段：" + cutText(redact(raw), 500))
+		return agentAction{}, errors.New("模型返回的 JSON 不完整；原文片段：" + textutil.CutText(credential.Redact(raw), 500))
 	}
-	return agentAction{}, errors.New("模型没有返回 JSON 对象；原文片段：" + cutText(redact(raw), 500))
+	return agentAction{}, errors.New("模型没有返回 JSON 对象；原文片段：" + textutil.CutText(credential.Redact(raw), 500))
 }
 
 // balancedObject 从 start 处的 { 起提取成对的 JSON 对象，字符串内的括号不参与配对。

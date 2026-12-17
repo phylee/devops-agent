@@ -1,4 +1,4 @@
-package agent
+package httpclient
 
 import (
 	"encoding/json"
@@ -7,14 +7,16 @@ import (
 	"strings"
 
 	"golang.org/x/net/http/httpguts"
+
+	"devops-agent/internal/credential"
 )
 
 // User headers are single-valued. Reject ambiguous casing and transport-owned fields.
-func validateHeaders(h map[string]string, token string) error {
+func ValidateHeaders(h map[string]string, token string) error {
 	seen := make(map[string]bool, len(h))
 	for name, value := range h {
 		key := http.CanonicalHeaderKey(name)
-		if !httpguts.ValidHeaderFieldName(name) || !httpguts.ValidHeaderFieldValue(value) || validSecret(value) != nil {
+		if !httpguts.ValidHeaderFieldName(name) || !httpguts.ValidHeaderFieldValue(value) || credential.ValidSecret(value) != nil {
 			return errors.New("请求头名称或值无效")
 		}
 		switch key {
@@ -29,14 +31,14 @@ func validateHeaders(h map[string]string, token string) error {
 	return nil
 }
 
-func encodeHeaders(headers map[string]string) string {
+func EncodeHeaders(headers map[string]string) string {
 	if len(headers) == 0 {
 		return ""
 	}
 	b, _ := json.Marshal(headers)
 	return string(b)
 }
-func decodeHeaders(raw, token string) (map[string]string, error) {
+func DecodeHeaders(raw, token string) (map[string]string, error) {
 	if raw == "" {
 		return nil, nil
 	}
@@ -44,10 +46,10 @@ func decodeHeaders(raw, token string) (map[string]string, error) {
 	if json.Unmarshal([]byte(raw), &h) != nil || h == nil {
 		return nil, errors.New("凭据文件中的请求头无效")
 	}
-	return h, validateHeaders(h, token)
+	return h, ValidateHeaders(h, token)
 }
 
-func maskHeaders(text string, headers map[string]string) string {
+func MaskHeaders(text string, headers map[string]string) string {
 	for key, value := range headers {
 		// Tenant and organization selectors often contain a single digit.
 		// Replacing it globally would corrupt timestamps and status codes.

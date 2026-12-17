@@ -1,4 +1,4 @@
-package agent
+package model
 
 import (
 	"context"
@@ -8,16 +8,19 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"devops-agent/internal/httpclient"
+	"devops-agent/internal/identity"
 )
 
 // ModelList 从模型端点读取可用模型名称，供设置页选择。
 // apiKey 为空时，若 modelID 对应已保存的配置则复用其密钥。
-func (e *Engine) ModelList(endpoint, modelID, apiKey string) ([]string, error) {
+func (e *Service) ModelList(endpoint, modelID, apiKey string) ([]string, error) {
 	return e.FetchModels(endpoint, modelID, apiKey, ProviderNetwork{})
 }
-func (e *Engine) FetchModels(endpoint, modelID, apiKey string, network ProviderNetwork) ([]string, error) {
+func (e *Service) FetchModels(endpoint, modelID, apiKey string, network ProviderNetwork) ([]string, error) {
 	endpoint = strings.TrimSpace(endpoint)
-	if err := validateEndpoint(endpoint); err != nil {
+	if err := httpclient.ValidateEndpoint(endpoint); err != nil {
 		return nil, err
 	}
 	token := strings.TrimSpace(apiKey)
@@ -37,13 +40,13 @@ func (e *Engine) FetchModels(endpoint, modelID, apiKey string, network ProviderN
 			break
 		}
 	}
-	client, err := network.client(25 * time.Second)
+	client, err := network.Client(25 * time.Second)
 	if err != nil {
 		return nil, err
 	}
 	url := strings.TrimRight(endpoint, "/") + "/models"
 	var data struct{ Data []struct{ ID string } }
-	if err := requestWithClient(context.Background(), client, "GET", url, token, nil, &data); err != nil {
+	if err := httpclient.RequestWithClient(context.Background(), client, "GET", url, token, nil, &data); err != nil {
 		fmt.Fprintf(os.Stderr, "model list %s failed: %v\n", url, err)
 		return nil, fmt.Errorf("获取模型列表失败: %w", err)
 	}
@@ -59,16 +62,16 @@ func (e *Engine) FetchModels(endpoint, modelID, apiKey string, network ProviderN
 }
 
 // modelToken 返回指定模型配置中的凭据。
-func (e *Engine) modelToken(modelID, endpoint string) (string, error) {
+func (e *Service) ModelToken(modelID, endpoint string) (string, error) {
 	m, err := e.connectionModel(modelID, endpoint)
 	return m.APIKey, err
 }
-func (e *Engine) connectionModel(modelID, endpoint string) (storedModel, error) {
+func (e *Service) connectionModel(modelID, endpoint string) (StoredModel, error) {
 	f, err := e.readModels()
 	if err != nil {
-		return storedModel{}, err
+		return StoredModel{}, err
 	}
-	var found *storedModel
+	var found *StoredModel
 	for i := range f.Models {
 		if modelID != "" && f.Models[i].ID == modelID {
 			found = &f.Models[i]
@@ -80,19 +83,19 @@ func (e *Engine) connectionModel(modelID, endpoint string) (storedModel, error) 
 		}
 	}
 	if found == nil {
-		return storedModel{}, errors.New("模型配置已删除，请重新选择")
+		return StoredModel{}, errors.New("模型配置已删除，请重新选择")
 	}
 	if found.Endpoint != endpoint {
-		return storedModel{}, errors.New("模型连接已变更，请重试")
+		return StoredModel{}, errors.New("模型连接已变更，请重试")
 	}
 	return *found, nil
 }
 
 // ImportModels saves a selection from one endpoint in a single file replacement.
-func (e *Engine) ImportModels(endpoint, source, key string, names []string) error {
+func (e *Service) ImportModels(endpoint, source, key string, names []string) error {
 	endpoint = strings.TrimSpace(endpoint)
 	key = strings.TrimSpace(key)
-	if err := validateEndpoint(endpoint); err != nil {
+	if err := httpclient.ValidateEndpoint(endpoint); err != nil {
 		return err
 	}
 	if len(names) == 0 {
@@ -135,7 +138,7 @@ func (e *Engine) ImportModels(endpoint, source, key string, names []string) erro
 			continue
 		}
 		seen[name] = true
-		m := storedModel{ID: id(), Name: name, Endpoint: endpoint, Model: name, APIKey: key}
+		m := StoredModel{ID: identity.NewID(), Name: name, Endpoint: endpoint, Model: name, APIKey: key}
 		f.Models = append(f.Models, m)
 		if f.Active == "" {
 			f.Active = m.ID

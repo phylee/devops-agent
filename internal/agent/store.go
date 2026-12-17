@@ -3,21 +3,25 @@ package agent
 import (
 	"context"
 	"crypto/cipher"
-	"crypto/rand"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	_ "github.com/mattn/go-sqlite3"
 	"os"
 	"path/filepath"
 	"sync"
 	"syscall"
 	"time"
+
+	_ "github.com/mattn/go-sqlite3"
+
+	"devops-agent/internal/credential"
+	"devops-agent/internal/identity"
+	mcpclient "devops-agent/internal/mcp"
+	llm "devops-agent/internal/model"
 )
 
 type Engine struct {
+	*llm.Service
 	snapshotCipher cipher.AEAD
 	lock           *os.File
 	db             *sql.DB
@@ -29,7 +33,7 @@ type Engine struct {
 	fileLocks      sync.Map
 	fileOwners     sync.Map
 	workers        map[string]context.CancelFunc
-	sessions       map[string]*connection
+	sessions       map[string]*mcpclient.Connection
 	notify         func(string)
 	wg             sync.WaitGroup
 	closing        bool
@@ -76,12 +80,12 @@ func Open(dir string, notify func(string)) (*Engine, error) {
 		db.Close()
 		return nil, err
 	}
-	e := &Engine{lock: lock, db: db, Dir: dir, workers: map[string]context.CancelFunc{}, sessions: map[string]*connection{}, notify: notify}
+	e := &Engine{Service: &llm.Service{Dir: dir}, lock: lock, db: db, Dir: dir, workers: map[string]context.CancelFunc{}, sessions: map[string]*mcpclient.Connection{}, notify: notify}
 	if err = e.initSnapshots(); err != nil {
 		db.Close()
 		return nil, err
 	}
-	if err = e.migrateModels(); err != nil {
+	if err = e.MigrateModels(); err != nil {
 		db.Close()
 		return nil, err
 	}
@@ -99,27 +103,18 @@ func (e *Engine) Close() {
 		cancel()
 	}
 	// 关闭会话可能等待子进程退出，摘下指针后放到锁外执行。
-	live := make([]*connection, 0, len(e.sessions))
+	live := make([]*mcpclient.Connection, 0, len(e.sessions))
 	for k := range e.sessions {
 		live = append(live, e.detach(k))
 	}
 	e.mu.Unlock()
 	for _, c := range live {
-		closeSession(c)
+		mcpclient.CloseSession(c)
 	}
 	e.wg.Wait()
 	e.db.Close()
 	e.lock.Close()
 }
-func id() string {
-	b := make([]byte, 16)
-	if _, err := rand.Read(b); err != nil {
-		panic(err)
-	}
-	return hex.EncodeToString(b)
-}
-func digest(b []byte) string { return fmt.Sprintf("%x", sha256.Sum256(b)) }
-func now() string            { return time.Now().UTC().Format(time.RFC3339Nano) }
 func put(db interface {
 	Exec(string, ...any) (sql.Result, error)
 }, kind, key string, v any) error {
@@ -196,11 +191,11 @@ func (e *Engine) save(t *Task, msg string) error {
 	}
 	defer tx.Rollback()
 	t.updateHistory(false)
-	t.Updated = now()
+	t.Updated = identity.Now()
 	if err = put(tx, "task", t.ID, t); err != nil {
 		return err
 	}
-	if _, err = tx.Exec("INSERT INTO events(task,at,message) VALUES(?,?,?)", t.ID, t.Updated, redact(msg)); err != nil {
+	if _, err = tx.Exec("INSERT INTO events(task,at,message) VALUES(?,?,?)", t.ID, t.Updated, credential.Redact(msg)); err != nil {
 		return err
 	}
 	if err = tx.Commit(); err == nil {
