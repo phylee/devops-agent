@@ -1,0 +1,152 @@
+.historyPanel {
+  padding: 0;
+  overflow: hidden;
+  container-type: inline-size;
+}
+.historyPanel > p,
+.historyPanel > small {
+  display: block;
+  margin: 0;
+  padding: 16px;
+}
+.historyTable {
+  width: 100%;
+  table-layout: fixed;
+  border-collapse: collapse;
+}
+.historyTable :is(th, td) {
+  padding: 12px 16px;
+  text-align: left;
+  vertical-align: middle;
+  overflow-wrap: anywhere;
+}
+.historyTable thead th {
+  color: var(--secondary);
+  font-weight: 500;
+  font-size: 13px;
+  background: var(--raised);
+  padding-block: 11px;
+}
+.historyTable thead th:nth-child(2) {
+  width: 128px;
+}
+.historyTable thead th:nth-child(3) {
+  width: 202px;
+}
+.historyTable thead th:last-child {
+  width: 196px;
+  text-align: right;
+}
+.historyTable tbody th {
+  font-weight: 400;
+}
+.historyTable tbody tr {
+  border-top: 1px solid var(--line);
+}
+.historyTable tbody tr:hover {
+  background: var(--hover);
+}
+.historyTable b,
+.historyTable small {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.historyTable small {
+  margin-top: 4px;
+  font-size: 12px;
+}
+.historyTable time {
+  font-size: 12px;
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+.historyTable .pill {
+  display: inline-block;
+  max-width: 100%;
+  text-align: center;
+}
+.historyTable .actions {
+  gap: 8px;
+  justify-content: flex-end;
+}
+.historyTable button {
+  padding: 6px 10px;
+  font-size: 13px;
+}
+@container (max-width:830px) {
+  .historyTable :is(th, td) {
+    padding-inline: 12px;
+  }
+  .historyTable thead th:nth-child(2) {
+    width: 106px;
+  }
+  .historyTable thead th:nth-child(3) {
+    width: 164px;
+  }
+  .historyTable thead th:last-child {
+    width: 184px;
+  }
+}
+@container (max-width:680px) {
+  .historyTable,
+  .historyTable tbody {
+    display: block;
+  }
+  .historyTable thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .historyTable tbody tr {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 12px;
+    align-items: center;
+    padding: 16px;
+  }
+  .historyTable tbody tr:first-child {
+    border: 0;
+  }
+  .historyTable tbody :is(th, td) {
+    min-width: 0;
+    padding: 0;
+  }
+  .historyTable tbody td:nth-child(2) {
+    text-align: right;
+  }
+  .historyTable tbody td:last-child {
+    max-width: 170px;
+  }
+}
+@container (max-width:440px) {
+  .historyTable tbody tr {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .historyTable tbody td:nth-child(2) {
+    text-align: left;
+  }
+  .historyTable .actions {
+    justify-content: flex-start;
+  }
+}
+.historyTable .pill::before {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 6px;
+  vertical-align: 2px;
+  background: currentColor;
+  border-radius: 50%;
+  content: '';
+}
+.historyTable tbody th,
+.historyTable time {
+  font-family: var(--mono);
+}
+.historyTable tbody th {
+  font-size: 13px;
+}

@@ -1,0 +1,155 @@
+/* Project tree */
+aside {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+  min-height: 0;
+  padding: 22px 12px 14px;
+  background: var(--sidebar);
+  border-right: 1px solid var(--line);
+}
+header {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  padding: 0 6px;
+  font-size: 16px;
+  letter-spacing: -0.4px;
+}
+.mark {
+  display: grid;
+  width: 30px;
+  height: 30px;
+  color: var(--on-action);
+  background: var(--action);
+  border-radius: 8px;
+  place-items: center;
+}
+.mark svg {
+  width: 22px;
+  height: 22px;
+  stroke-width: 2.3;
+}
+.sidebarLabel {
+  padding: 0 9px 2px;
+  color: var(--muted);
+  font-weight: 500;
+  font-size: 12px;
+}
+.projects,
+.repoList {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+.repo {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  min-width: 0;
+}
+.repoHead {
+  position: relative;
+  display: flex;
+}
+aside button {
+  color: var(--secondary);
+  text-align: left;
+  background: transparent;
+  border: 0;
+}
+.repo .project {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 26px 7px 4px;
+  overflow: hidden;
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.repo.active .project {
+  color: var(--ink);
+}
+.repo.active .project svg {
+  color: var(--accent);
+}
+.repo .remove {
+  position: absolute;
+  top: 50%;
+  right: 3px;
+  padding: 3px 6px;
+  color: var(--muted);
+  font-size: 16px;
+  line-height: 1;
+  transform: translateY(-50%);
+  opacity: 0;
+}
+.repoHead:hover .remove,
+.repoHead:focus-within .remove {
+  opacity: 1;
+}
+.repo .remove:hover {
+  color: var(--error);
+}
+.addProject {
+  padding-left: 21px;
+  color: var(--muted);
+}
+nav {
+  display: grid;
+  gap: 3px;
+}
+nav button {
+  padding: 8px 11px;
+}
+nav button .icon {
+  margin-right: 10px;
+}
+nav button.active,
+nav button.active:hover:enabled {
+  color: var(--accent);
+  font-weight: 600;
+  background: var(--selection);
+}
+.subnav {
+  margin: 0 0 6px 11px;
+  padding-left: 10px;
+  border-left: 1px solid var(--line);
+}
+footer {
+  margin-top: auto;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+footer nav {
+  grid-template-columns: 1fr auto;
+}
+#themeToggle .icon {
+  margin: 0;
+}
+.projects {
+  flex: 1 1 auto;
+  align-content: start;
+  min-height: 0;
+  overflow-y: auto;
+}
+.repoHead {
+  align-items: center;
+}
+.caret {
+  flex: none;
+  width: 20px;
+  padding: 0;
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1;
+  text-align: center;
+  background: transparent;
+  border: 0;
+}
+.caret:hover {
+  color: var(--ink);
+}
+.repo.active .caret {
+  color: var(--ink);
+}

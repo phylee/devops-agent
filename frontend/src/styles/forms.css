@@ -1,0 +1,226 @@
+/* 页内下拉：按钮展开列表，列表不依赖系统弹层。 */
+.picker {
+  position: relative;
+}
+.pickerButton {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  padding: 9px;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  background: var(--canvas);
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+}
+.pickerButton::after {
+  flex: none;
+  color: var(--muted);
+  content: '▾';
+}
+.pickerList {
+  position: absolute;
+  top: calc(100% + 4px);
+  right: 0;
+  left: 0;
+  z-index: 5;
+  display: grid;
+  gap: 2px;
+  max-height: 240px;
+  padding: 4px;
+  overflow: auto;
+  background: var(--surface);
+  border: 1px solid var(--edge);
+  border-radius: 8px;
+  box-shadow: var(--shadow);
+}
+.pickerList[hidden] {
+  display: none;
+}
+.pickerOption {
+  padding: 7px 9px;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  border-radius: 5px;
+}
+.pickerOption:hover,
+.pickerOption:focus-visible {
+  background: var(--hover);
+}
+.pickerOption[aria-selected='true'] {
+  color: var(--accent);
+  font-weight: 600;
+  background: var(--selection);
+}
+
+/* Shared form rhythm for cards, settings and dialogs. */
+:is(dialog, .card)
+  :is(input:not([type='hidden'], [type='checkbox'], [type='radio']), textarea, select):not([hidden]) {
+  display: block;
+  margin: 0;
+  padding: 8px 12px;
+}
+.pickerButton {
+  padding: 8px 12px;
+}
+.fieldRow > button {
+  flex-shrink: 0;
+  padding-block: 9px;
+}
+.tick {
+  display: flex;
+  gap: var(--label-gap);
+  align-items: center;
+  margin-bottom: 0;
+}
+.tick > input[type='checkbox'] {
+  flex-shrink: 0;
+  margin: 0;
+}
+.row > .tick {
+  margin: 0;
+}
+.row > h2 {
+  margin: 0;
+}
+#dialogBody > h2 {
+  margin: 0 36px var(--section-gap) 0;
+}
+#dialogBody > .picker + div > h3:first-child,
+#dialogBody > .picker ~ #jenkinsCI > h3:first-child,
+#dialogBody > :not(h2) + h3 {
+  margin-top: var(--section-gap);
+}
+#dialogBody > :last-child {
+  margin-bottom: 0;
+}
+:is(input, textarea, select, .fieldRow, .picker, .tick) + small {
+  display: block;
+  margin-top: var(--label-gap);
+  line-height: 1.5;
+}
+:is(input, textarea, select, .fieldRow, .picker, .tick, small, .obsGrid, datalist)
+  + :is(button:not(.pickerButton, .fieldRow > button, .headerRow > button), .actions, .row),
+#dialogBody > div:not(.actions, .row) + :is(button, .actions) {
+  margin-top: var(--field-gap);
+}
+#dialogBody > button + button {
+  margin-left: var(--label-gap);
+}
+.obsGrid + .row,
+.obsCheck + .row {
+  margin-top: var(--field-gap);
+}
+.modelList .tick {
+  margin: 0;
+  padding: 6px 8px;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.modelList .tick:hover {
+  background: var(--hover);
+}
+#modelOptions .actions {
+  margin: 12px 0;
+}
+.providerRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+  gap: 16px;
+  align-items: center;
+}
+.providerRow > b,
+.providerRow > span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.providerRow > span {
+  color: var(--muted);
+}
+.providerRow > .actions {
+  margin: 0;
+}
+.modelChoice {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: center;
+}
+.modelChoice .tick:last-child {
+  color: var(--muted);
+  font-size: 13px;
+}
+.modelChoice input[type='radio'] {
+  width: auto;
+  margin: 0;
+  padding: 0;
+  accent-color: var(--accent);
+}
+.modelChoice .tick:has(input[type='radio']:checked) {
+  color: var(--accent);
+  font-weight: 600;
+}
+#modelList + .actions {
+  margin-top: 16px;
+}
+@media (max-width: 960px) {
+  .providerRow {
+    grid-template-columns: 1fr 1fr;
+  }
+  .providerRow > .actions {
+    grid-column: 1/-1;
+  }
+}
+
+#dialogBody h2 {
+  overflow-wrap: anywhere;
+}
+.headerEditor {
+  margin-top: var(--field-gap);
+}
+.headerEditor b {
+  color: var(--secondary);
+  font-weight: 500;
+  font-size: 13px;
+}
+.headerEditor small {
+  display: block;
+  margin-top: var(--label-gap);
+  overflow-wrap: anywhere;
+}
+.headerRows:empty + small {
+  display: none;
+}
+.headerRow {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto auto;
+  gap: 8px;
+  align-items: center;
+  margin-top: var(--label-gap);
+}
+.headerRow input {
+  min-width: 0;
+  font: 13px/1.6 var(--mono);
+}
+.headerRow button,
+.addHeader {
+  padding: 6px 10px;
+}
+#pipeHistoryFields > .tick {
+  margin-bottom: var(--field-gap);
+}
+#http + button {
+  margin-top: var(--field-gap);
+}
+#pipeHistoryFields small[hidden] {
+  display: none;
+}
+#pipeHistoryHeaders small {
+  color: var(--muted);
+}

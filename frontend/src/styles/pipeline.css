@@ -1,0 +1,24 @@
+.pipelineSelect {
+  flex: 1;
+  min-width: 200px;
+  max-width: 440px;
+}
+.pipelineSelect .pickerButton {
+  font-weight: 600;
+}
+.pipelineSelect .pickerOption,
+#pipeCI small {
+  overflow-wrap: anywhere;
+}
+#pipeParams .fieldRow {
+  margin-bottom: var(--label-gap);
+}
+#pipeCI small {
+  display: block;
+  margin-top: var(--label-gap);
+}
+.pipelineTarget {
+  margin: 10px 0 var(--section-gap);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}

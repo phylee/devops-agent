@@ -1,0 +1,59 @@
+/* Notices stay outside the content flow. */
+.toast {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  z-index: 20;
+  max-width: min(440px, calc(100vw - 48px));
+}
+#notice,
+#dialogError,
+#probeResult {
+  padding: 12px 14px;
+  color: var(--accent);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: var(--selection);
+  border: 1px solid var(--selected-line);
+  border-radius: 9px;
+}
+#notice {
+  max-height: 35vh;
+  padding-right: 44px;
+  overflow: auto;
+}
+#notice[hidden] + button {
+  display: none;
+}
+#dismissNotice {
+  position: absolute;
+  top: 5px;
+  right: 6px;
+  padding: 3px 9px;
+  font-size: 19px;
+  background: transparent;
+  border: 0;
+}
+:is(#notice, #probeResult)[data-tone='success'] {
+  color: var(--ok);
+  background: var(--ok-bg);
+  border-color: var(--edge);
+}
+#notice[data-tone='warn'] {
+  color: var(--warn);
+  background: var(--warn-bg);
+  border-color: var(--edge);
+}
+#dialogError,
+:is(#notice, #probeResult)[data-tone='error'] {
+  color: var(--error);
+  background: var(--error-bg);
+  border-color: var(--edge);
+}
+#probeResult {
+  margin-top: var(--field-gap);
+}
+
+#notice {
+  box-shadow: var(--shadow);
+}
