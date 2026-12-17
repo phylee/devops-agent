@@ -105,10 +105,10 @@ Go + Wails 桌面客户端。打开本地项目目录后，可以与 Agent 连�
 
 ## 本地修改和调试
 
-在仓库根目录运行 `./scripts/dev.sh`。需要 Xcode Command Line Tools、Go 1.25 或以上及 Bun。脚本以 `devassets` 构建标签直接运行当前 Mac 架构的客户端，并启用 Web Inspector，不生成 `.app` 或 `.dmg`。
+首次开发在仓库根目录运行 `make install`，随后用 `make dev` 启动。目录说明和常用命令见[开发指南](docs/development.md)。需要 Xcode Command Line Tools、Go 1.25 或以上及 Bun。脚本以 `devassets` 构建标签直接运行当前 Mac 架构的客户端，并启用 Web Inspector，不生成 `.app` 或 `.dmg`。
 
 - 修改 `frontend/src/`：保存后脚本调用 Bun 重建 `frontend/dist`，客户端随即刷新界面。Go 进程和任务状态不重启，重新编译只需一次。
-- 修改 `main.go` 或 `internal/agent/`：按 Ctrl+C 退出，再运行同一命令。Go 编译缓存使增量重建和启动在数秒内完成。
+- 修改根目录 Go 文件或 `internal/agent/`：按 Ctrl+C 退出，再运行同一命令。Go 编译缓存使增量重建和启动在数秒内完成。
 
 `devassets` 构建从磁盘读取 `frontend/dist` 并把 `Cache-Control` 设为 `no-store`，因此改前端不需要重新编译或重新嵌入；正式构建（`scripts/package-mac.sh`）仍把前端嵌入二进制。
 
@@ -125,8 +125,8 @@ Go + Wails 桌面客户端。打开本地项目目录后，可以与 Agent 连�
 仅生成应用包可传 `--app-only`。正式分发时，设置 `MAC_SIGN_IDENTITY` 和已在本机配置好的 `MAC_NOTARY_PROFILE` 后运行同一脚本。产物位于 `build/`。
 
 ```sh
-(cd frontend && bun install --frozen-lockfile && bun run typecheck && bun run test && bun run build)
-go test -race ./...
+make install
+make check
 ```
 
 测试全部在本机完成：端到端用例使用临时 Git 仓库和模拟模型服务，覆盖直接写入本地文件、连续会话上下文、敏感路径拒绝与凭据隔离；MCP 通过本地 stdio 和回环 HTTP 服务验收；K8s 发布使用模拟 kube-apiserver，验证镜像更新、清单 apply、过期审批、回退以及预览后的集群变化保护。

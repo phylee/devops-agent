@@ -1,0 +1,54 @@
+package agent
+
+// agentTools 是暴露给模型的原生函数定义。名称与 JSON 动作里的键保持一致，
+// 这样两种协议可以共用同一套执行逻辑。
+func agentTools() []map[string]any {
+	fn := func(name, description string, properties map[string]any, required ...string) map[string]any {
+		if required == nil {
+			required = []string{}
+		}
+		return map[string]any{
+			"type": "function",
+			"function": map[string]any{
+				"name":        name,
+				"description": description,
+				"parameters": map[string]any{
+					"type":       "object",
+					"properties": properties,
+					"required":   required,
+				},
+			},
+		}
+	}
+	path := map[string]any{"type": "string", "description": "Path relative to the repository root."}
+	return []map[string]any{
+		fn("tree", "Show the repository structure recursively (max depth 5).", map[string]any{
+			"path":  path,
+			"depth": map[string]any{"type": "integer", "description": "Depth from 1 to 5; defaults to 2."},
+		}),
+		fn("list", "List one directory.", map[string]any{"path": path}),
+		fn("read", "Read a text file (max 128 KB).", map[string]any{"path": path}, "path"),
+		fn("search", "Find a literal string in tracked and untracked text files.", map[string]any{
+			"query": map[string]any{"type": "string", "description": "Literal text to search for."},
+		}, "query"),
+		fn("edit", "Replace one unique occurrence, or one line, in a file. Read the file first.", map[string]any{
+			"path":    path,
+			"find":    map[string]any{"type": "string", "description": "Exact text to replace; must occur exactly once."},
+			"replace": map[string]any{"type": "string", "description": "Replacement text."},
+			"line":    map[string]any{"type": "integer", "description": "1-based line number; -1 means the last non-empty line. Use with replace and without find."},
+		}, "path", "replace"),
+		fn("write", "Write or create a file (max 512 KB); parent directories are created.", map[string]any{
+			"path":    path,
+			"content": map[string]any{"type": "string", "description": "Full file content."},
+		}, "path", "content"),
+		fn("delete", "Delete a file.", map[string]any{"path": path}, "path"),
+		fn("skill", "Load one project Skill by name.", map[string]any{
+			"name": map[string]any{"type": "string", "description": "Skill name."},
+		}, "name"),
+		fn("mcp_call", "Call one authorized MCP tool by server id and tool name.", map[string]any{
+			"server":    map[string]any{"type": "string", "description": "MCP server id."},
+			"tool":      map[string]any{"type": "string", "description": "Tool name."},
+			"arguments": map[string]any{"type": "object", "description": "Tool arguments as a JSON object.", "additionalProperties": true},
+		}, "server", "tool"),
+	}
+}
