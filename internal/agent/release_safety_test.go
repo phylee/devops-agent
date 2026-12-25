@@ -4,9 +4,10 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
-	"path/filepath"
 	"testing"
 	"time"
+
+	"devops-agent/internal/deploy"
 )
 
 func TestApprovalPinsKubeTarget(t *testing.T) {
@@ -68,7 +69,7 @@ func TestSnapshotMigrationAndIsolation(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	files := []manifestFile{{Name: "config.yaml", Data: []byte("stringData: private-value")}}
+	files := []deploy.ManifestFile{{Name: "config.yaml", Data: []byte("stringData: private-value")}}
 	legacy := map[string]any{"ID": "old", "Project": "p", "ManifestSnapshot": files, "State": "已验证"}
 	if err = put(e.db, "release", "old", legacy); err != nil {
 		t.Fatal(err)
@@ -118,7 +119,7 @@ func TestSnapshotRetention(t *testing.T) {
 		if id == "5" {
 			state = "待授权"
 		}
-		if err := e.storePreview(Release{ID: id, State: state, Expires: "2020-01-01T00:00:00Z", ManifestSnapshot: []manifestFile{{Name: "test"}}}); err != nil {
+		if err := e.storePreview(Release{ID: id, State: state, Expires: "2020-01-01T00:00:00Z", ManifestSnapshot: []deploy.ManifestFile{{Name: "test"}}}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -128,23 +129,5 @@ func TestSnapshotRetention(t *testing.T) {
 	var kept string
 	if err := e.db.QueryRow("SELECT group_concat(id,'') FROM (SELECT id FROM release_snapshots ORDER BY id)").Scan(&kept); err != nil || kept != "234" {
 		t.Fatal(kept, err)
-	}
-}
-
-func TestManifestRejectsSymlink(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, ".env"), []byte("secret"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Symlink(".env", filepath.Join(dir, "app.yaml")); err != nil {
-		t.Fatal(err)
-	}
-	root, err := os.OpenRoot(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer root.Close()
-	if _, err = readManifestFile(root, "app.yaml"); err == nil {
-		t.Fatal("accepted manifest symlink")
 	}
 }

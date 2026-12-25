@@ -13,14 +13,6 @@ type transportFunc func(*http.Request) (*http.Response, error)
 
 func (f transportFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
 
-func TestCIScopes(t *testing.T) {
-	for _, s := range []string{"https://github.com/other/repo/actions/runs/4", "-1", "0"} {
-		if _, err := parseRun("team/project", s); err == nil {
-			t.Fatalf("unexpected run %q", s)
-		}
-	}
-}
-
 func TestCIReportsAndRetry(t *testing.T) {
 	e := engine(t)
 	orig := http.DefaultTransport

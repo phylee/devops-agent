@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"devops-agent/internal/identity"
+	"devops-agent/internal/observe"
 )
 
 func (e *Engine) Investigate(project, name string) (Incident, error) {
@@ -64,10 +65,10 @@ func (e *Engine) collectIncident(ctx context.Context, project string, env Enviro
 				out[i] = outcome{ev: ev}
 				return
 			}
-			ev := runEvidence(ctx, conn, env, check, check.ID, at.Add(-window), at)
+			ev := observe.RunEvidence(ctx, conn, env, check, check.ID, at.Add(-window), at)
 			var base *Evidence
 			if check.Compare == "baseline" {
-				b := runEvidence(ctx, conn, env, check, check.ID+".baseline", at.Add(-2*window), at.Add(-window))
+				b := observe.RunEvidence(ctx, conn, env, check, check.ID+".baseline", at.Add(-2*window), at.Add(-window))
 				base = &b
 			}
 			out[i] = outcome{ev: ev, base: base}
@@ -86,14 +87,7 @@ func (e *Engine) collectIncident(ctx context.Context, project string, env Enviro
 			ev.Kind = checks[i].Kind
 		}
 		if checks[i].Kind == "log" {
-			if out[i].base != nil {
-				ev.Signatures = logSignatures(ev.lines, out[i].base.lines)
-			} else {
-				ev.Signatures = logSignatures(ev.lines, nil)
-			}
-			if ev.Preview == "" && len(ev.lines) > 0 {
-				ev.Preview = logPreview(ev.lines)
-			}
+			ev.SummarizeLogs(out[i].base)
 		}
 		if quick {
 			if base := out[i].base; base != nil && base.Status == "ok" {
@@ -111,7 +105,7 @@ func (e *Engine) collectIncident(ctx context.Context, project string, env Enviro
 			bases[checks[i].ID] = *out[i].base
 		}
 	}
-	findings, degraded, missing, recovered := buildFindings(env, checks, evs, bases)
+	findings, degraded, missing, recovered := observe.BuildFindings(env, checks, evs, bases)
 	verdict := "healthy"
 	switch {
 	case degraded:
@@ -125,7 +119,7 @@ func (e *Engine) collectIncident(ctx context.Context, project string, env Enviro
 		ID: identity.NewID(), Project: project, Environment: env.Name, Service: env.Service,
 		Started: at.Format(time.RFC3339), Finished: time.Now().UTC().Format(time.RFC3339),
 		WindowMinutes: env.WindowMinutes, Verdict: verdict,
-		Findings: findings, Evidence: evs, NextChecks: nextChecks(checks, evs, bases, degraded, missing, recovered),
+		Findings: findings, Evidence: evs, NextChecks: observe.NextChecks(checks, evs, bases, degraded, missing, recovered),
 	}
 	if quick {
 		incident.Question = question
@@ -136,7 +130,7 @@ func (e *Engine) collectIncident(ctx context.Context, project string, env Enviro
 		}
 		conns = nil // Only local deployment records belong in this scoped timeline.
 	}
-	incident.Summary = incidentSummary(incident)
+	incident.Summary = observe.IncidentSummary(incident)
 	if quick && incident.Verdict == "unknown" {
 		n := 0
 		for _, ev := range evs {

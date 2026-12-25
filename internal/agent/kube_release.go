@@ -8,16 +8,10 @@ import (
 	"strings"
 	"time"
 
+	"devops-agent/internal/deploy"
 	"devops-agent/internal/identity"
+	"devops-agent/internal/observe"
 )
-
-func kubeDeploy(env Environment) bool {
-	return env.Namespace != "" || env.WorkloadKind != "" || env.Workload != "" || env.Container != "" || len(env.Manifests) > 0
-}
-
-func manifestOnly(env Environment) bool {
-	return len(env.Manifests) > 0 && env.Container == "" && env.Workload == "" && env.WorkloadKind == ""
-}
 
 func (e *Engine) prepareKubeRelease(project string, p Platform, env Environment, kind, source, image string) (Release, error) {
 	image = strings.TrimSpace(image)
@@ -26,26 +20,26 @@ func (e *Engine) prepareKubeRelease(project string, p Platform, env Environment,
 		ID: identity.NewID(), Project: project, Kind: kind, Environment: env.Name, Ref: env.Ref, SourceRun: source,
 		Expires: at.Add(5 * time.Minute).UTC().Format(time.RFC3339), PolicyHash: p.policyHash(), State: "待授权",
 		Backend: "k8s", Mode: "镜像", Namespace: env.Namespace, WorkloadKind: env.WorkloadKind,
-		Workload: env.Workload, Container: env.Container, Image: image, Digest: imageDigest(image),
+		Workload: env.Workload, Container: env.Container, Image: image, Digest: deploy.ImageDigest(image),
 		Manifests: append([]string(nil), env.Manifests...),
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	k, err := p.kubeClientFor(env)
+	k, err := p.clusterConfig().KubeClientFor(env)
 	if err != nil {
 		return r, err
 	}
-	r.KubeContext, r.Cluster = k.context, k.cluster
-	r.TargetIdentity, r.ContextNamespace = k.identity, k.namespace
+	r.KubeContext, r.Cluster = k.Context, k.Cluster
+	r.TargetIdentity, r.ContextNamespace = k.Identity, k.Namespace
 
-	if manifestOnly(env) {
+	if deploy.ManifestOnly(env) {
 		return e.prepareManifestOnlyRelease(ctx, project, p, env, kind, source, r, k)
 	}
 
-	if err := validateTargetImage(image); err != nil {
+	if err := deploy.ValidateTargetImage(image); err != nil {
 		return r, err
 	}
-	w, err := k.workload(ctx, env)
+	w, err := k.Workload(ctx, env)
 	if err != nil {
 		return r, err
 	}
@@ -54,25 +48,25 @@ func (e *Engine) prepareKubeRelease(project string, p Platform, env Environment,
 	if w.Image == "" {
 		return r, errors.New("无法读取当前工作负载镜像")
 	}
-	if sameImage(w.Image, image) {
+	if deploy.SameImage(w.Image, image) {
 		return r, errors.New("目标版本已在运行")
 	}
 	switch kind {
 	case "发布":
 		if len(env.Manifests) > 0 {
 			r.Mode = "清单"
-			plan, err := buildManifestPlan(project, env, image)
+			plan, err := deploy.BuildManifestPlan(project, env, image)
 			if err != nil {
 				return r, err
 			}
-			if err := k.applyManifestPlan(ctx, env, plan, true); err != nil {
+			if err := k.ApplyManifestPlan(ctx, env, plan, true); err != nil {
 				return r, fmt.Errorf("清单预检失败: %w", err)
 			}
 			r.ManifestCommit, r.ManifestHash = plan.Commit, plan.Hash
 			r.ManifestSnapshot = plan.Files
 		}
 		if strings.TrimSpace(source) != "" {
-			ci, err := p.inspectCI(ctx, source)
+			ci, err := p.ciClient().InspectCI(ctx, source)
 			if err != nil {
 				return r, err
 			}
@@ -87,7 +81,7 @@ func (e *Engine) prepareKubeRelease(project string, p Platform, env Environment,
 			}
 		}
 	case "回退":
-		target, err := e.kubeRollbackTarget(project, env, image, w.Image, k.identity)
+		target, err := e.kubeRollbackTarget(project, env, image, w.Image, k.Identity)
 		if err != nil {
 			return r, err
 		}
@@ -106,7 +100,7 @@ func (e *Engine) prepareKubeRelease(project string, p Platform, env Environment,
 			if plan.Hash != target.ManifestHash {
 				return r, errors.New("回退清单与发布记录不一致")
 			}
-			if err := k.applyManifestPlan(ctx, env, plan, true); err != nil {
+			if err := k.ApplyManifestPlan(ctx, env, plan, true); err != nil {
 				return r, fmt.Errorf("回退预检失败: %w", err)
 			}
 			r.ManifestHash = plan.Hash
@@ -119,32 +113,32 @@ func (e *Engine) prepareKubeRelease(project string, p Platform, env Environment,
 }
 
 // prepareManifestOnlyRelease 处理“只给一个 YAML、按原样 apply”的环境。
-func (e *Engine) prepareManifestOnlyRelease(ctx context.Context, project string, p Platform, env Environment, kind, source string, r Release, k *kubeClient) (Release, error) {
+func (e *Engine) prepareManifestOnlyRelease(ctx context.Context, project string, p Platform, env Environment, kind, source string, r Release, k *deploy.KubeClient) (Release, error) {
 	r.Mode = "清单"
 	switch kind {
 	case "发布":
 		if r.Image != "" {
-			if err := validateTargetImage(r.Image); err != nil {
+			if err := deploy.ValidateTargetImage(r.Image); err != nil {
 				return r, err
 			}
 		}
 		r.ImageOverride = r.Image
-		plan, err := buildManifestPlan(project, env, r.ImageOverride)
+		plan, err := deploy.BuildManifestPlan(project, env, r.ImageOverride)
 		if err != nil {
 			return r, err
 		}
-		if err := k.applyManifestPlan(ctx, env, plan, true); err != nil {
+		if err := k.ApplyManifestPlan(ctx, env, plan, true); err != nil {
 			return r, fmt.Errorf("清单预检失败: %w", err)
 		}
 		r.ManifestCommit, r.ManifestHash = plan.Commit, plan.Hash
 		r.ManifestSnapshot = plan.Files
-		r.Targets, r.TargetImages = append([]workloadRef(nil), plan.Workloads...), append([]string(nil), plan.Images...)
+		r.Targets, r.TargetImages = append([]deploy.WorkloadRef(nil), plan.Workloads...), append([]string(nil), plan.Images...)
 		if len(r.TargetImages) == 0 || r.TargetImages[0] == "" {
 			return r, errors.New("清单中没有可读取镜像的工作负载")
 		}
-		r.Image, r.Digest = r.TargetImages[0], imageDigest(r.TargetImages[0])
+		r.Image, r.Digest = r.TargetImages[0], deploy.ImageDigest(r.TargetImages[0])
 		if strings.TrimSpace(source) != "" {
-			ci, err := p.inspectCI(ctx, source)
+			ci, err := p.ciClient().InspectCI(ctx, source)
 			if err != nil {
 				return r, err
 			}
@@ -154,14 +148,14 @@ func (e *Engine) prepareManifestOnlyRelease(ctx context.Context, project string,
 			r.SourceSHA = ci.Run.SHA
 		}
 	case "回退":
-		_, target, err := e.manifestRollbackPair(project, env, k.identity)
+		_, target, err := e.manifestRollbackPair(project, env, k.Identity)
 		if err != nil {
 			return r, err
 		}
 		if len(target.Manifests) == 0 || (target.ManifestCommit == "" && len(target.ManifestSnapshot) == 0) {
 			return r, errors.New("回退目标缺少清单快照")
 		}
-		if r.Image != "" && !sameImage(r.Image, target.Image) {
+		if r.Image != "" && !deploy.SameImage(r.Image, target.Image) {
 			return r, errors.New("回退目标必须是上一个已验证发布的镜像；可留空自动选择")
 		}
 		plan, err := releaseManifestPlan(project, *target, env, target.ImageOverride)
@@ -171,7 +165,7 @@ func (e *Engine) prepareManifestOnlyRelease(ctx context.Context, project string,
 		if plan.Hash != target.ManifestHash {
 			return r, errors.New("回退清单与发布记录不一致")
 		}
-		if err := k.applyManifestPlan(ctx, env, plan, true); err != nil {
+		if err := k.ApplyManifestPlan(ctx, env, plan, true); err != nil {
 			return r, fmt.Errorf("回退预检失败: %w", err)
 		}
 		r.Manifests = append([]string(nil), target.Manifests...)
@@ -179,15 +173,15 @@ func (e *Engine) prepareManifestOnlyRelease(ctx context.Context, project string,
 		r.ManifestSnapshot = target.ManifestSnapshot
 		r.ImageOverride = target.ImageOverride
 		r.SourceSHA, r.SourceRun = target.SourceSHA, target.SourceRun
-		r.Targets, r.TargetImages = append([]workloadRef(nil), plan.Workloads...), append([]string(nil), plan.Images...)
+		r.Targets, r.TargetImages = append([]deploy.WorkloadRef(nil), plan.Workloads...), append([]string(nil), plan.Images...)
 		if len(r.TargetImages) == 0 || r.TargetImages[0] == "" {
 			return r, errors.New("回退目标没有可读取镜像的工作负载")
 		}
-		r.Image, r.Digest = r.TargetImages[0], imageDigest(r.TargetImages[0])
+		r.Image, r.Digest = r.TargetImages[0], deploy.ImageDigest(r.TargetImages[0])
 	default:
 		return r, errors.New("操作类型无效")
 	}
-	statuses := k.workloadStatuses(ctx, r.Targets)
+	statuses := k.WorkloadStatuses(ctx, r.Targets)
 	if len(statuses) == 0 {
 		return r, errors.New("无法读取清单工作负载的当前状态")
 	}
@@ -241,7 +235,7 @@ func (e *Engine) manifestRollbackPair(project string, env Environment, identity 
 }
 
 func kubePlanHash(p Platform, env Environment, r Release) string {
-	return hashValue(map[string]any{
+	return identity.HashValue(map[string]any{
 		"target": r.TargetIdentity, "policy": r.PolicyHash, "env": env, "kind": r.Kind, "image": r.Image,
 		"previous": r.PreviousImage, "previousImages": r.PreviousImages, "manifest": r.ManifestHash, "override": r.ImageOverride,
 	})
@@ -285,9 +279,9 @@ func (e *Engine) kubeObservation(ctx context.Context, project string, p Platform
 			evs = append(evs, Evidence{ID: check.ID, Check: check.ID, Title: check.Title, Kind: check.Kind, Source: check.Connection, Status: "error", Issues: []string{"连接未登记: " + check.Connection}})
 			continue
 		}
-		evs = append(evs, runEvidence(ctx, conn, env, check, check.ID, at.Add(-window), at))
+		evs = append(evs, observe.RunEvidence(ctx, conn, env, check, check.ID, at.Add(-window), at))
 	}
-	findings, degraded, missing, _ := buildFindings(env, checks, evs, nil)
+	findings, degraded, missing, _ := observe.BuildFindings(env, checks, evs, nil)
 	o := Observation{
 		At: at.UTC().Format(time.RFC3339), Service: env.Service, Environment: env.Name,
 		Minutes: env.WindowMinutes, Configured: true, Healthy: !degraded && !missing,
@@ -326,9 +320,9 @@ func (e *Engine) kubeObservation(ctx context.Context, project string, p Platform
 	return o
 }
 
-func releaseManifestPlan(project string, r Release, env Environment, image string) (manifestPlan, error) {
+func releaseManifestPlan(project string, r Release, env Environment, image string) (deploy.ManifestPlan, error) {
 	if len(r.ManifestSnapshot) > 0 {
-		return parseManifestFiles(r.ManifestSnapshot, env, image)
+		return deploy.ParseManifestFiles(r.ManifestSnapshot, env, image)
 	}
-	return buildManifestPlanAt(project, r.Manifests, r.ManifestCommit, env, image)
+	return deploy.BuildManifestPlanAt(project, r.Manifests, r.ManifestCommit, env, image)
 }

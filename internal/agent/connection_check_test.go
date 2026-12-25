@@ -5,6 +5,9 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+
+	ciapi "devops-agent/internal/ci"
+	pipelines "devops-agent/internal/pipeline"
 )
 
 func TestDraftConnectionChecksReadOnly(t *testing.T) {
@@ -40,31 +43,31 @@ func TestDraftConnectionChecksReadOnly(t *testing.T) {
 			return nil, fmt.Errorf("unexpected endpoint: %s", r.URL.Path)
 		}
 	})
-	if _, err := TestCI(CIDraft{Repository: "team/app", GitHubToken: "gh-test", CI: CIConfig{Provider: "github", Workflow: "ci.yml"}}); err != nil {
+	if _, err := ciapi.TestCI(CIDraft{Repository: "team/app", GitHubToken: "gh-test", CI: CIConfig{Provider: "github", Workflow: "ci.yml"}}); err != nil {
 		t.Fatal(err)
 	}
 	draft := CIDraft{CI: CIConfig{Provider: "jenkins", URL: "https://ci.example", Job: "folder/app", User: "ci", Token: "jenkins-test", BranchParam: "BRANCH"}}
-	if _, err := TestCI(draft); err != nil {
+	if _, err := ciapi.TestCI(draft); err != nil {
 		t.Fatal(err)
 	}
 	draft.CI.BranchParam = "WRONG"
-	if _, err := TestCI(draft); err == nil {
+	if _, err := ciapi.TestCI(draft); err == nil {
 		t.Fatal("accepted missing parameter")
 	}
 	draft.CI.Multibranch = true
-	if _, err := TestCI(draft); err != nil {
+	if _, err := ciapi.TestCI(draft); err != nil {
 		t.Fatal(err)
 	}
 	pipeline := PipelineConfig{TriggerURL: "https://example.org/trigger", HistoryURL: "https://example.org/history", Headers: `{"X-Test":"fixture"}`, ListPath: "result.rows"}
-	if result, err := TestPipeline(pipeline); err != nil || !strings.Contains(result, "1 条") {
+	if result, err := pipelines.TestPipeline(pipeline); err != nil || !strings.Contains(result, "1 条") {
 		t.Fatal(result, err)
 	}
 	pipeline.ListPath = "result.wrong"
-	if _, err := TestPipeline(pipeline); err == nil {
+	if _, err := pipelines.TestPipeline(pipeline); err == nil {
 		t.Fatal("accepted wrong path")
 	}
 	pipeline.Body = "bad"
-	if _, err := TestPipeline(pipeline); err == nil || calls != 6 {
+	if _, err := pipelines.TestPipeline(pipeline); err == nil || calls != 6 {
 		t.Fatal("expected local validation", err, calls)
 	}
 }

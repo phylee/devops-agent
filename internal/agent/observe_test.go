@@ -7,6 +7,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"devops-agent/internal/deploy"
+	"devops-agent/internal/observe"
 )
 
 func saveObs(t *testing.T, e *Engine, project string, conns []Connection, envs []EnvironmentObservation) {
@@ -26,7 +29,7 @@ func TestObservabilityWithoutDeploy(t *testing.T) {
 		Name: "staging", Service: "checkout", WindowMinutes: 10,
 		Checks: []Check{{
 			ID: "requests", Title: "请求数", Kind: "metric", Connection: "grafana", Datasource: "prom",
-			Query: "sum(rate(http_requests_total[5m]))", Min: floatPtr(1), Severity: "warn",
+			Query: "sum(rate(http_requests_total[5m]))", Min: observe.FloatPtr(1), Severity: "warn",
 		}},
 	}}
 	saveObs(t, e, "p", conns, envs)
@@ -35,7 +38,7 @@ func TestObservabilityWithoutDeploy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(p.Environments) != 1 || kubeDeploy(p.Environments[0]) {
+	if len(p.Environments) != 1 || deploy.KubeDeploy(p.Environments[0]) {
 		t.Fatalf("observability-only environment marked deployable: %+v", p.Environments)
 	}
 	view, err := e.Observability("p")
@@ -111,8 +114,8 @@ func TestGrafanaInvestigation(t *testing.T) {
 		Name: "staging", Service: "checkout", WindowMinutes: 10,
 		Checks: []Check{
 			{ID: "version", Title: "运行版本", Kind: "version", Connection: "grafana", Datasource: "prom", Query: "deployment_info", Severity: "critical"},
-			{ID: "requests", Title: "请求数", Kind: "metric", Connection: "grafana", Datasource: "prom", Query: "requests", Min: floatPtr(50), Severity: "warn"},
-			{ID: "errors", Title: "错误率", Kind: "metric", Connection: "grafana", Datasource: "prom", Query: "errors", Max: floatPtr(0.01), Severity: "critical"},
+			{ID: "requests", Title: "请求数", Kind: "metric", Connection: "grafana", Datasource: "prom", Query: "requests", Min: observe.FloatPtr(50), Severity: "warn"},
+			{ID: "errors", Title: "错误率", Kind: "metric", Connection: "grafana", Datasource: "prom", Query: "errors", Max: observe.FloatPtr(0.01), Severity: "critical"},
 		},
 	}}
 	saveObs(t, e, "p", conns, envs)
@@ -233,7 +236,7 @@ func TestInvestigateUnknownWhenSourceFails(t *testing.T) {
 		Name: "staging", Service: "checkout", WindowMinutes: 10,
 		Checks: []Check{{
 			ID: "errors", Title: "错误率", Kind: "metric", Connection: "grafana", Datasource: "prom",
-			Query: "errors", Max: floatPtr(0.01), Severity: "critical",
+			Query: "errors", Max: observe.FloatPtr(0.01), Severity: "critical",
 		}},
 	}}
 	saveObs(t, e, "p", conns, envs)
@@ -246,27 +249,6 @@ func TestInvestigateUnknownWhenSourceFails(t *testing.T) {
 	}
 	if len(v.Findings) == 0 || v.Findings[0].Status != "unknown" {
 		t.Fatalf("findings = %+v", v.Findings)
-	}
-}
-
-func TestLogSignatureNormalizes(t *testing.T) {
-	a := logSignature("2026-12-06T01:02:03Z request 123 failed id 550e8400-e29b-41d4-a716-446655440000 from 10.0.0.1")
-	b := logSignature("2026-12-07T04:05:06Z request 456 failed id 550e8400-e29b-41d4-a716-446655440001 from 10.0.0.2")
-	if a != b {
-		t.Fatalf("signatures differ:\n%s\n%s", a, b)
-	}
-	if !strings.Contains(a, "<n>") {
-		t.Fatalf("numbers not normalized: %s", a)
-	}
-}
-
-func TestESQueryRejectsScript(t *testing.T) {
-	env := Environment{Name: "staging", Service: "checkout", WindowMinutes: 5}
-	if _, err := esUserQuery(`{"script":{"script":"return true"}}`, env, time.Now().Add(-time.Minute), time.Now()); err == nil {
-		t.Fatal("expected script query to be rejected")
-	}
-	if _, err := esUserQuery(`{"term":{"service":"$service"}}`, env, time.Now().Add(-time.Minute), time.Now()); err != nil {
-		t.Fatal(err)
 	}
 }
 
@@ -362,7 +344,7 @@ func TestSaveObservabilityPreservesDeployTarget(t *testing.T) {
 		Environments: []Environment{{
 			Name: "prod", Service: "checkout", WindowMinutes: 10,
 			Namespace: "shop", WorkloadKind: "Deployment", Workload: "checkout", Container: "checkout",
-			Checks: []Check{{ID: "requests", Title: "请求数", Kind: "metric", Connection: "grafana", Datasource: "prom", Query: "requests", Min: floatPtr(1), Severity: "warn"}},
+			Checks: []Check{{ID: "requests", Title: "请求数", Kind: "metric", Connection: "grafana", Datasource: "prom", Query: "requests", Min: observe.FloatPtr(1), Severity: "warn"}},
 		}},
 	}
 	if err := e.SavePlatform("p", base); err != nil {
@@ -373,7 +355,7 @@ func TestSaveObservabilityPreservesDeployTarget(t *testing.T) {
 		Environments: []EnvironmentObservation{{
 			Name: "prod", Service: "checkout", WindowMinutes: 15,
 			Checks: []Check{
-				{ID: "requests", Title: "请求数", Kind: "metric", Connection: "grafana", Datasource: "prom", Query: "requests", Min: floatPtr(1), Severity: "warn"},
+				{ID: "requests", Title: "请求数", Kind: "metric", Connection: "grafana", Datasource: "prom", Query: "requests", Min: observe.FloatPtr(1), Severity: "warn"},
 				{ID: "logs", Title: "错误日志", Kind: "log", Connection: "grafana", Datasource: "loki", Query: `{service="$service"}`, Severity: "info"},
 			},
 		}},
@@ -388,7 +370,7 @@ func TestSaveObservabilityPreservesDeployTarget(t *testing.T) {
 		Environments: []EnvironmentObservation{{
 			Name: "prod", Service: "checkout", WindowMinutes: 15,
 			Checks: []Check{
-				{ID: "requests", Title: "请求数", Kind: "metric", Connection: "grafana", Datasource: "prom", Query: "requests", Min: floatPtr(1), Severity: "warn"},
+				{ID: "requests", Title: "请求数", Kind: "metric", Connection: "grafana", Datasource: "prom", Query: "requests", Min: observe.FloatPtr(1), Severity: "warn"},
 				{ID: "logs", Title: "错误日志", Kind: "log", Connection: "grafana", Datasource: "loki", Query: `{service="$service"}`, Severity: "info"},
 			},
 		}},

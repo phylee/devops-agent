@@ -18,16 +18,17 @@ import (
 	"devops-agent/internal/identity"
 	mcpclient "devops-agent/internal/mcp"
 	llm "devops-agent/internal/model"
+	pipelines "devops-agent/internal/pipeline"
 )
 
 type Engine struct {
 	*llm.Service
+	*pipelines.Catalog
 	snapshotCipher cipher.AEAD
 	lock           *os.File
 	db             *sql.DB
 	Dir            string
 	mu             sync.Mutex
-	pipelineMu     sync.Mutex
 	platformMu     sync.Mutex
 	tokenMu        sync.Mutex
 	fileLocks      sync.Map
@@ -81,6 +82,7 @@ func Open(dir string, notify func(string)) (*Engine, error) {
 		return nil, err
 	}
 	e := &Engine{Service: &llm.Service{Dir: dir}, lock: lock, db: db, Dir: dir, workers: map[string]context.CancelFunc{}, sessions: map[string]*mcpclient.Connection{}, notify: notify}
+	e.Catalog = pipelines.NewCatalog(dir, e.loadCI)
 	if err = e.initSnapshots(); err != nil {
 		db.Close()
 		return nil, err

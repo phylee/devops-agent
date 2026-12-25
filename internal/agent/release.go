@@ -4,17 +4,13 @@ import (
 	"encoding/json"
 	"errors"
 
-	"devops-agent/internal/identity"
+	"devops-agent/internal/deploy"
 )
-
-type ResourceApply struct {
-	Resource, State, Problem string
-}
 
 type Release struct {
 	Resources                                                                                                                                             []ResourceApply
 	PreviousImages                                                                                                                                        []string
-	ManifestSnapshot                                                                                                                                      []manifestFile `json:"-"`
+	ManifestSnapshot                                                                                                                                      []deploy.ManifestFile `json:"-"`
 	HasSnapshot                                                                                                                                           bool
 	TargetIdentity, ContextNamespace                                                                                                                      string
 	ImageOverride                                                                                                                                         string
@@ -26,12 +22,10 @@ type Release struct {
 	Image, PreviousImage, PreviousDigest                                                                                                                  string
 	Manifests                                                                                                                                             []string
 	ManifestCommit, ManifestHash, PlanHash, KubeContext, Cluster, AppliedAt                                                                               string
-	Targets                                                                                                                                               []workloadRef
+	Targets                                                                                                                                               []deploy.WorkloadRef
 	TargetImages                                                                                                                                          []string
 	Rollout                                                                                                                                               WorkloadStatus
 }
-
-func hashValue(v any) string { b, _ := json.Marshal(v); return identity.Digest(b) }
 
 // ReleaseSummary limits history responses to fields used by cards and approvals.
 type ReleaseSummary struct {
@@ -39,7 +33,7 @@ type ReleaseSummary struct {
 	Mode, Namespace, Workload, Container, Cluster, KubeContext, ContextNamespace string
 	Image, Digest, Previous, PreviousImage, ManifestCommit, SourceSHA, SourceRun string
 	Resources                                                                    []ResourceApply
-	Targets                                                                      []workloadRef
+	Targets                                                                      []deploy.WorkloadRef
 }
 
 func (e *Engine) ReleaseSummaries(project string) ([]ReleaseSummary, error) {
@@ -77,7 +71,7 @@ func (e *Engine) PrepareRelease(project, name, kind, source, image string) (Rele
 	if err != nil {
 		return Release{}, err
 	}
-	if !kubeDeploy(env) {
+	if !deploy.KubeDeploy(env) {
 		return Release{}, errors.New("该环境未配置 K8s 发布目标")
 	}
 	return e.prepareKubeRelease(project, p, env, kind, source, image)

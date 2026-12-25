@@ -10,7 +10,9 @@ import (
 
 	yaml "gopkg.in/yaml.v3"
 
+	ciapi "devops-agent/internal/ci"
 	"devops-agent/internal/credential"
+	"devops-agent/internal/deploy"
 	"devops-agent/internal/httpclient"
 	"devops-agent/internal/identity"
 	"devops-agent/internal/workspace"
@@ -71,7 +73,7 @@ func (p *Platform) clearTokens() {
 func (p Platform) policyHash() string {
 	p.clearTokens()
 	p.Revision = ""
-	return hashValue(p)
+	return identity.HashValue(p)
 }
 
 // savePlatform 把平台配置写入 SQLite，凭据单独写进凭据文件。
@@ -122,65 +124,6 @@ func (e *Engine) SavePlatform(project string, p Platform) error {
 	defer e.platformMu.Unlock()
 	return e.validateAndSave(project, p)
 }
-func (p *Platform) normalizeCI() error {
-	p.CI.Provider = strings.ToLower(strings.TrimSpace(p.CI.Provider))
-	p.CI.URL = strings.TrimSpace(p.CI.URL)
-	p.CI.Job = strings.TrimSpace(p.CI.Job)
-	p.CI.Workflow = strings.TrimSpace(p.CI.Workflow)
-	p.CI.Ref = strings.TrimSpace(p.CI.Ref)
-	if p.CI.Workflow != "" && !workflowName.MatchString(p.CI.Workflow) {
-		return errors.New("构建工作流文件名无效，例如 build.yml")
-	}
-	p.CI.User = strings.TrimSpace(p.CI.User)
-	p.CI.Token = strings.TrimSpace(p.CI.Token)
-	p.CI.BranchParam = strings.TrimSpace(p.CI.BranchParam)
-	p.GitHubToken = strings.TrimSpace(p.GitHubToken)
-	switch p.CI.Provider {
-	case "":
-		// 旧配置可能只填了 Jenkins 地址/作业而未写 provider。
-		if p.CI.URL != "" || p.CI.Job != "" {
-			p.CI.Provider = "jenkins"
-		} else {
-			p.CI.Provider = "github"
-		}
-	case "github", "jenkins":
-	default:
-		return errors.New("CI 平台仅支持 github 或 jenkins")
-	}
-	if p.CI.Provider == "github" && p.Repository != "" && (!repoName.MatchString(p.Repository) || strings.Contains(p.Repository, "..")) {
-		return errors.New("GitHub 仓库格式为 owner/repo")
-	}
-	if p.CI.Provider == "jenkins" {
-		// Jenkins 的构建与发布判定不依赖 GitHub，忽略残留的仓库与 Token 引用。
-		p.Repository, p.GitHubToken = "", ""
-		if p.CI.URL == "" {
-			return errors.New("请填写 Jenkins 地址")
-		}
-		if err := httpclient.ValidateEndpoint(p.CI.URL); err != nil {
-			return err
-		}
-		if !validJobPath(p.CI.Job) {
-			return errors.New("Jenkins 默认构建作业路径无效")
-		}
-		if p.CI.BranchParam != "" {
-			if !labelValue.MatchString(p.CI.BranchParam) {
-				return errors.New("Jenkins 分支参数名无效")
-			}
-			switch p.CI.BranchParam {
-			case "operation_id", "environment", "expected_digest", "target_digest", "operation":
-				return errors.New("Jenkins 分支参数名与发布参数冲突")
-			}
-		}
-		// Jenkins 核心只在 Basic 认证里校验 API Token，必须先按用户名取用户再比对 Token。
-		if p.CI.Token != "" && p.CI.User == "" {
-			return errors.New("填写 API Token 时必须填写 Jenkins 用户名")
-		}
-		if len([]rune(p.CI.User)) > 200 {
-			return errors.New("Jenkins 用户名过长")
-		}
-	}
-	return nil
-}
 func (e *Engine) validateAndSave(project string, p Platform) error {
 	if err := p.normalizeCI(); err != nil {
 		return err
@@ -194,7 +137,7 @@ func (e *Engine) validateAndSave(project string, p Platform) error {
 		}
 	}
 	if strings.TrimSpace(p.Kubeconfig) != "" {
-		if _, err := kubeconfigPath(p.Kubeconfig); err != nil {
+		if _, err := deploy.KubeconfigPath(p.Kubeconfig); err != nil {
 			return err
 		}
 	}
@@ -204,27 +147,27 @@ func (e *Engine) validateAndSave(project string, p Platform) error {
 	}
 	seen := map[string]bool{}
 	for _, v := range p.Environments {
-		if !labelValue.MatchString(v.Name) || !labelValue.MatchString(v.Service) || seen[v.Name] || v.WindowMinutes < 1 || v.WindowMinutes > 1440 {
+		if !identity.LabelValue.MatchString(v.Name) || !identity.LabelValue.MatchString(v.Service) || seen[v.Name] || v.WindowMinutes < 1 || v.WindowMinutes > 1440 {
 			return errors.New("请检查环境名称、服务名和观测窗口")
 		}
 		if v.MinRequests < 0 || v.MaxErrorRate < 0 || v.MaxErrorRate > 1 || v.MinSuccess < 0 || v.MinSuccess > 1 || v.MaxLatency < 0 {
 			return errors.New("请检查健康阈值")
 		}
-		deploy := kubeDeploy(v)
-		if kubeDeploy(v) {
+		hasDeployment := deploy.KubeDeploy(v)
+		if hasDeployment {
 			explicit := v.WorkloadKind != "" || v.Workload != "" || v.Container != ""
 			if explicit {
-				if (v.WorkloadKind != "Deployment" && v.WorkloadKind != "StatefulSet") || !subdomainName.MatchString(v.Workload) || !labelNameRE.MatchString(v.Container) {
+				if (v.WorkloadKind != "Deployment" && v.WorkloadKind != "StatefulSet") || !deploy.SubdomainName.MatchString(v.Workload) || !deploy.LabelNameRE.MatchString(v.Container) {
 					return fmt.Errorf("环境 %s 的工作负载类型、工作负载名或容器名无效", v.Name)
 				}
 			} else if len(v.Manifests) == 0 {
 				return fmt.Errorf("环境 %s 需要提供 YAML 清单文件", v.Name)
 			}
-			if v.Namespace != "" && !labelNameRE.MatchString(v.Namespace) {
+			if v.Namespace != "" && !deploy.LabelNameRE.MatchString(v.Namespace) {
 				return fmt.Errorf("环境 %s 的命名空间无效", v.Name)
 			}
 			if strings.TrimSpace(v.Kubeconfig) != "" {
-				if _, err := kubeconfigPath(v.Kubeconfig); err != nil {
+				if _, err := deploy.KubeconfigPath(v.Kubeconfig); err != nil {
 					return fmt.Errorf("环境 %s 的 kubeconfig 不可用: %w", v.Name, err)
 				}
 			}
@@ -247,16 +190,16 @@ func (e *Engine) validateAndSave(project string, p Platform) error {
 				seenManifest[rel] = true
 			}
 			if v.BuildWorkflow != "" {
-				if p.CI.Provider == "github" && !workflowName.MatchString(v.BuildWorkflow) {
+				if p.CI.Provider == "github" && !ciapi.WorkflowName.MatchString(v.BuildWorkflow) {
 					return errors.New("请检查构建工作流文件名")
 				}
-				if p.CI.Provider == "jenkins" && !validJobPath(v.BuildWorkflow) {
+				if p.CI.Provider == "jenkins" && !ciapi.ValidJobPath(v.BuildWorkflow) {
 					return errors.New("请登记有效的 Jenkins 构建作业路径")
 				}
 			}
 		}
 		legacy := v.CurrentDigestQuery != "" || v.ErrorRateQuery != "" || v.RequestCountQuery != "" || v.LatencyQuery != "" || v.SuccessQuery != ""
-		if !deploy && !legacy && len(v.Checks) == 0 {
+		if !hasDeployment && !legacy && len(v.Checks) == 0 {
 			return fmt.Errorf("环境 %s 未配置发布目标或观测检查项", v.Name)
 		}
 		if legacy && len(v.Checks) == 0 {
@@ -276,12 +219,6 @@ func (e *Engine) validateAndSave(project string, p Platform) error {
 		return err
 	}
 	return e.savePlatform(project, p)
-}
-func (p Platform) ciProvider() string {
-	if p.CI.Provider == "jenkins" || (p.CI.Provider == "" && (p.CI.URL != "" || p.CI.Job != "")) {
-		return "jenkins"
-	}
-	return "github"
 }
 func (p Platform) environment(name string) (Environment, error) {
 	for _, v := range p.Environments {

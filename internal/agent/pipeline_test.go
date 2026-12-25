@@ -139,7 +139,7 @@ func TestPipelineCatalogMigrationAndWebhook(t *testing.T) {
 	}))
 	defer s.Close()
 	legacy := PipelineConfig{TriggerURL: s.URL, HistoryURL: s.URL + "/list", Token: "old"}
-	if err := credential.WritePrivateJSON(e.pipelineFile("A"), legacy); err != nil {
+	if err := credential.WritePrivateJSON(e.PipelineFile("A"), legacy); err != nil {
 		t.Fatal(err)
 	}
 	d := PipelineDefinition{Kind: "http", Name: "Deploy", Inputs: map[string]string{"ENV": "test"}, HTTP: PipelineConfig{WebhookOnly: true, TriggerURL: s.URL + "/start", Body: `{"target":"{{ENV}}","ref":"{{branch}}"}`}}

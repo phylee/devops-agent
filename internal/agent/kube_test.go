@@ -3,6 +3,8 @@ package agent
 import (
 	"strings"
 	"testing"
+
+	"devops-agent/internal/deploy"
 )
 
 func TestKubeConnectionAndContexts(t *testing.T) {
@@ -23,7 +25,7 @@ func TestKubeConnectionAndContexts(t *testing.T) {
 	if info.Context != "test" || info.Version != "v1.35.0" || !strings.Contains(info.Cluster, f.server.URL) || len(info.Namespaces) != 1 {
 		t.Fatalf("%+v", info)
 	}
-	contexts, err := KubeContexts(kubeconfig)
+	contexts, err := deploy.KubeContexts(kubeconfig)
 	if err != nil || len(contexts) != 1 || contexts[0] != "test" {
 		t.Fatalf("%v %v", contexts, err)
 	}

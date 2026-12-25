@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"devops-agent/internal/deploy"
 	"devops-agent/internal/identity"
 )
 
@@ -22,7 +23,7 @@ func TestKubeImageReleaseRollbackAndStaleApproval(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.Mode != "镜像" || r.Digest != imageDigest(kubeNew) || r.PreviousImage != kubeOld || r.Namespace != kubeNS {
+	if r.Mode != "镜像" || r.Digest != deploy.ImageDigest(kubeNew) || r.PreviousImage != kubeOld || r.Namespace != kubeNS {
 		t.Fatalf("%+v", r)
 	}
 	expired := r

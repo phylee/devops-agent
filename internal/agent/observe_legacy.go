@@ -13,17 +13,8 @@ import (
 
 	"devops-agent/internal/credential"
 	"devops-agent/internal/httpclient"
+	"devops-agent/internal/identity"
 )
-
-type Observation struct {
-	At, Service, Environment              string
-	Minutes                               int
-	Digest                                string
-	Requests, ErrorRate, Latency, Success float64
-	Healthy, Configured                   bool
-	Logs                                  json.RawMessage
-	Issues                                []string
-}
 
 func (p Platform) metric(ctx context.Context, query string, at time.Time) (map[string]string, string, error) {
 	if p.Prometheus == "" || query == "" {
@@ -58,7 +49,7 @@ func (p Platform) observe(ctx context.Context, env Environment, at time.Time, wi
 	}
 	if env.CurrentDigestQuery != "" {
 		labels, _, err := p.metric(ctx, q(env.CurrentDigestQuery), at)
-		if err != nil || !shaDigest.MatchString(labels["digest"]) {
+		if err != nil || !identity.SHADigest.MatchString(labels["digest"]) {
 			o.Issues = append(o.Issues, "无法确认运行版本")
 		} else {
 			o.Digest = labels["digest"]

@@ -2,6 +2,7 @@ package main
 
 import (
 	"devops-agent/internal/agent"
+	"devops-agent/internal/deploy"
 )
 
 func (a *App) SaveDeployment(p, revision, old string, env agent.Environment) error {
@@ -19,4 +20,4 @@ func (a *App) TestKubeEnv(p, env string) (agent.KubeInfo, error) { return a.core
 func (a *App) TestKubeConfig(cfg, ctx string) (agent.KubeInfo, error) {
 	return a.core.TestKubeConfig(cfg, ctx)
 }
-func (a *App) KubeContexts(path string) ([]string, error) { return agent.KubeContexts(path) }
+func (a *App) KubeContexts(path string) ([]string, error) { return deploy.KubeContexts(path) }

@@ -12,6 +12,8 @@ import (
 	"sync/atomic"
 	"testing"
 
+	ciapi "devops-agent/internal/ci"
+	"devops-agent/internal/deploy"
 	llm "devops-agent/internal/model"
 )
 
@@ -136,7 +138,7 @@ func TestManifestSnapshotWithoutGit(t *testing.T) {
 	dir := t.TempDir()
 	writeKubeManifest(t, dir, kubeNew)
 	env := Environment{Manifests: []string{kubeManifestFile}}
-	plan, err := buildManifestPlan(dir, env, kubeOther)
+	plan, err := deploy.BuildManifestPlan(dir, env, kubeOther)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -198,14 +200,14 @@ func TestManifestSidecarImageSelection(t *testing.T) {
 		t.Fatal(err)
 	}
 	data = append(data, []byte("      - name: sidecar\n        image: helper:v1\n")...)
-	files := []manifestFile{{Name: kubeManifestFile, Data: data}}
-	if _, err := parseManifestFiles(files, Environment{}, kubeNew); err == nil {
+	files := []deploy.ManifestFile{{Name: kubeManifestFile, Data: data}}
+	if _, err := deploy.ParseManifestFiles(files, Environment{}, kubeNew); err == nil {
 		t.Fatal("ambiguous container replacement accepted")
 	}
-	if _, err := parseManifestFiles(files, Environment{ImageContainer: "missing"}, kubeNew); err == nil {
+	if _, err := deploy.ParseManifestFiles(files, Environment{ImageContainer: "missing"}, kubeNew); err == nil {
 		t.Fatal("missing container accepted")
 	}
-	plan, err := parseManifestFiles(files, Environment{ImageContainer: kubeCont}, kubeNew)
+	plan, err := deploy.ParseManifestFiles(files, Environment{ImageContainer: kubeCont}, kubeNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -216,7 +218,7 @@ func TestManifestSidecarImageSelection(t *testing.T) {
 	if nestedString(obj, "spec", "template", "spec", "containers", 1, "image") != "helper:v1" {
 		t.Fatal("sidecar image was changed")
 	}
-	plan, err = parseManifestFiles(files, Environment{ImageContainer: "sidecar"}, kubeNew)
+	plan, err = deploy.ParseManifestFiles(files, Environment{ImageContainer: "sidecar"}, kubeNew)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -283,8 +285,8 @@ func TestMultibranchTriggerAndHistory(t *testing.T) {
 				t.Fatal(r.URL)
 			}
 			return jenkinsJSON(r, 200, map[string]any{"jobs": []any{
-				map[string]any{"name": "main", "builds": []jenkinsBuild{{Number: 99, Timestamp: 1000, Duration: 9000}}},
-				map[string]any{"name": "feature%2Flogin", "builds": []jenkinsBuild{{Number: 1, Timestamp: 2000}}},
+				map[string]any{"name": "main", "builds": []ciapi.JenkinsBuild{{Number: 99, Timestamp: 1000, Duration: 9000}}},
+				map[string]any{"name": "feature%2Flogin", "builds": []ciapi.JenkinsBuild{{Number: 1, Timestamp: 2000}}},
 			}}), nil
 		}
 		return nil, fmt.Errorf("unexpected request %s", r.URL)
@@ -312,16 +314,5 @@ func TestMultibranchTriggerAndHistory(t *testing.T) {
 	}
 	if _, err := e.TriggerBuild("project", "dev", nil); err == nil {
 		t.Fatal("silently discarded branch")
-	}
-}
-
-func TestBuildHistoryStartTimeDescending(t *testing.T) {
-	runs := newestBuildRuns([]Run{
-		{ID: 9, CreatedAt: "2026-01-01T00:00:00Z", UpdatedAt: "2026-01-03T00:00:00Z"},
-		{ID: 10, CreatedAt: "2026-01-02T00:00:00Z"},
-		{ID: 11, CreatedAt: "2026-01-02T00:00:00Z"},
-	})
-	if runs[0].ID != 11 || runs[1].ID != 10 || runs[2].ID != 9 {
-		t.Fatal(runs)
 	}
 }

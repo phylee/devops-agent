@@ -2,10 +2,12 @@ package agent
 
 import (
 	"errors"
+
+	"devops-agent/internal/deploy"
 )
 
 type kubeRollback struct {
-	ManifestSnapshot                                         []manifestFile
+	ManifestSnapshot                                         []deploy.ManifestFile
 	Mode, ManifestCommit, ManifestHash, SourceSHA, SourceRun string
 	Manifests                                                []string
 }
@@ -20,7 +22,7 @@ func (e *Engine) kubeRollbackTarget(project string, env Environment, image, curr
 	var cur *Release
 	for i := range history {
 		v := &history[i]
-		if v.TargetIdentity == identity && v.Backend == "k8s" && v.Environment == env.Name && v.State == "已验证" && sameImage(v.Image, current) {
+		if v.TargetIdentity == identity && v.Backend == "k8s" && v.Environment == env.Name && v.State == "已验证" && deploy.SameImage(v.Image, current) {
 			cur = v
 			break
 		}
@@ -28,14 +30,14 @@ func (e *Engine) kubeRollbackTarget(project string, env Environment, image, curr
 	if cur == nil {
 		return kubeRollback{}, errors.New("当前版本没有对应的已验证发布记录")
 	}
-	if !sameImage(cur.PreviousImage, image) {
+	if !deploy.SameImage(cur.PreviousImage, image) {
 		return kubeRollback{}, errors.New("回退目标必须是当前版本的上一版本")
 	}
 	if cur.Mode == "清单" {
 		var target *Release
 		for i := range history {
 			v := &history[i]
-			if v.TargetIdentity == identity && v.Backend == "k8s" && v.Environment == env.Name && v.State == "已验证" && v.Mode == "清单" && sameImage(v.Image, image) && len(v.Manifests) > 0 && (v.ManifestCommit != "" || v.HasSnapshot) {
+			if v.TargetIdentity == identity && v.Backend == "k8s" && v.Environment == env.Name && v.State == "已验证" && v.Mode == "清单" && deploy.SameImage(v.Image, image) && len(v.Manifests) > 0 && (v.ManifestCommit != "" || v.HasSnapshot) {
 				target = v
 				break
 			}

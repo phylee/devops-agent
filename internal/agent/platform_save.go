@@ -10,11 +10,6 @@ import (
 
 var errPlatformChanged = errors.New("平台配置已更新，请重新打开配置后再保存")
 
-type CIDraft struct {
-	Revision, Repository, GitHubToken string
-	CI                                CIConfig
-}
-
 func (e *Engine) SaveCI(project string, in CIDraft) error {
 	e.platformMu.Lock()
 	defer e.platformMu.Unlock()

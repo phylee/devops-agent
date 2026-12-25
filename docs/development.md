@@ -16,8 +16,10 @@
 | 本地文件读写与撤销 | `internal/workspace/` 负责项目检查和受限文件操作，`internal/agent/file_changes.go` 负责变更记录与撤销 |
 | 平台配置和凭据 | `internal/agent/platform_*.go` 负责配置协调，`internal/credential/` 负责私有文件、凭据和脱敏，`internal/httpclient/` 负责请求和请求头 |
 | 工具与技能 | `internal/mcp/` 负责握手、发现和调用，`internal/skill/` 负责解析、预览和上下文生成 |
-| 构建、流水线和发布 | `build.go`、`github.go`、`jenkins*.go`、`pipeline*.go`、`kube*.go`、`release*.go` |
-| 观测、发现和排查 | `observe*.go`、`observation_discovery.go`、`quick_investigation.go` |
+| 构建 | `internal/ci/` 负责 GitHub Actions、Jenkins、队列跟踪、日志和构建来源校验。重试授权与去重在 `internal/agent/ci_logs.go` |
+| 流水线 | `internal/pipeline/` 的 Catalog 负责配置和版本校验，Provider 提供连接测试、触发和历史查询。CI 凭据在执行时从项目读取 |
+| 发布 | `internal/deploy/` 处理集群连接、清单、工作负载和发布状态判定。`internal/agent/kube_*.go` 和 `release*.go` 负责审批、快照、发布与回滚协调 |
+| 观测与排查 | `internal/observe/` 的 Source 提供指标、日志、变更和发现能力。跨数据源排查、发布关联及模型调用在 `internal/agent/` |
 
 `internal/agent` 负责数据库、任务生命周期、授权和跨模块协调。`types.go` 用类型别名保留桌面接口。各业务包不依赖 `agent`。新增桌面操作时，在对应的 `api_*.go` 中添加 App 方法。修改 Go 代码后需重启开发进程。
 

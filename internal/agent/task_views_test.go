@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	ciapi "devops-agent/internal/ci"
 	"devops-agent/internal/identity"
 	"devops-agent/internal/workspace"
 )
@@ -245,15 +246,15 @@ func TestBuildTaskEvidence(t *testing.T) {
 		t.Fatal("wrong job accepted")
 	}
 	platform.CI.Multibranch = true
-	if b := platform.jenkinsBranch(jenkinsBuild{}, jenkinsRef{JobName: "feature%2Flogin"}); b != "feature/login" {
+	if b := platform.ciClient().JenkinsBranch(ciapi.JenkinsBuild{}, ciapi.JenkinsRef{JobName: "feature%2Flogin"}); b != "feature/login" {
 		t.Fatal(b)
 	}
 	source.URL = "https://ci.example.com/jenkins/job/team/job/app/job/feature%252Flogin/7/"
-	if err = platform.checkBuildSource(source); err != nil {
+	if err = platform.ciClient().CheckBuildSource(source); err != nil {
 		t.Fatal(err)
 	}
 	gh := Platform{Repository: "org/repo", CI: CIConfig{Provider: "github"}}
-	if gh.checkBuildSource(BuildSource{URL: "https://github.com/org/repo/actions/runs/42"}) != nil || gh.checkBuildSource(BuildSource{URL: "https://github.com/org/other/actions/runs/42"}) == nil {
+	if gh.ciClient().CheckBuildSource(BuildSource{URL: "https://github.com/org/repo/actions/runs/42"}) != nil || gh.ciClient().CheckBuildSource(BuildSource{URL: "https://github.com/org/other/actions/runs/42"}) == nil {
 		t.Fatal("repository check")
 	}
 }

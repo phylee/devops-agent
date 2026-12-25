@@ -122,7 +122,7 @@ func (e *Engine) Create(r Request) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		if err := platform.checkBuildSource(*r.BuildSource); err != nil {
+		if err := platform.ciClient().CheckBuildSource(*r.BuildSource); err != nil {
 			return "", err
 		}
 		t.BuildSource = r.BuildSource

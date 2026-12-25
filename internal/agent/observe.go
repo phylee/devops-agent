@@ -4,6 +4,9 @@ import (
 	"errors"
 	"sort"
 	"strings"
+
+	"devops-agent/internal/deploy"
+	"devops-agent/internal/observe"
 )
 
 func (e *Engine) Observability(project string) (ObservabilityView, error) {
@@ -19,7 +22,7 @@ func (e *Engine) Observability(project string) (ObservabilityView, error) {
 		view.Environments = append(view.Environments, ObservedEnvironment{
 			Name: env.Name, Service: env.Service, WindowMinutes: env.WindowMinutes, Labels: env.Labels,
 			Checks: effectiveChecks(p, env), Recovery: env.Recovery,
-			AllowAgent: env.AllowAgent, AllowAdhoc: env.AllowAdhoc, Deploy: kubeDeploy(env),
+			AllowAgent: env.AllowAgent, AllowAdhoc: env.AllowAdhoc, Deploy: deploy.KubeDeploy(env),
 		})
 	}
 	return view, nil
@@ -42,7 +45,7 @@ func (e *Engine) saveObservation(project string, in ObservabilityInput, check bo
 	if err != nil {
 		return err
 	}
-	if err := validateConnections(in.Connections); err != nil {
+	if err := observe.ValidateConnections(in.Connections); err != nil {
 		return err
 	}
 	p.Connections = in.Connections

@@ -9,22 +9,11 @@ import (
 	"time"
 
 	"devops-agent/internal/credential"
+	"devops-agent/internal/identity"
 	llm "devops-agent/internal/model"
+	"devops-agent/internal/observe"
 	"devops-agent/internal/textutil"
 )
-
-type InvestigationScope struct {
-	Service, Environment string
-	Minutes              int
-}
-type SourceChoice struct {
-	Connection, UID, Index, Service, Environment, Tenant, Timestamp, Message string
-}
-type QuickRequest struct {
-	Revision, Question string
-	Scope              InvestigationScope
-	Sources            []SourceChoice
-}
 
 func (e *Engine) observationChat(system, input string) (string, error) {
 	s, err := e.Settings()
@@ -93,7 +82,7 @@ func (e *Engine) AnalyzeIncident(project, id string) (Incident, error) {
 
 func (e *Engine) QuickInvestigate(project string, r QuickRequest) (Incident, error) {
 	scope := r.Scope
-	if !labelValue.MatchString(scope.Service) || !labelValue.MatchString(scope.Environment) || scope.Minutes < 1 || scope.Minutes > 1440 || len(r.Question) > 4000 {
+	if !identity.LabelValue.MatchString(scope.Service) || !identity.LabelValue.MatchString(scope.Environment) || scope.Minutes < 1 || scope.Minutes > 1440 || len(r.Question) > 4000 {
 		return Incident{}, errors.New("请核对服务、环境及时间窗口（1–1440 分钟）")
 	}
 	if len(r.Sources) < 1 || len(r.Sources) > 6 {
@@ -124,13 +113,13 @@ func (e *Engine) QuickInvestigate(project string, r QuickRequest) (Incident, err
 		if choice.Tenant != "" {
 			conn.Tenant = choice.Tenant
 		}
-		if err := normalizeConnection(&conn); err != nil {
+		if err := observe.NormalizeConnection(&conn); err != nil {
 			return Incident{}, err
 		}
 		cacheKey := conn.ID + "|" + conn.Tenant
 		catalog, ok := discovered[cacheKey]
 		if !ok {
-			catalog, err = discoverWithContext(ctx, conn)
+			catalog, err = conn.Discover(ctx)
 			if err != nil {
 				return Incident{}, fmt.Errorf("%s 元数据不可用，请重新发现或取消该选择: %w", conn.ID, err)
 			}
@@ -153,19 +142,19 @@ func (e *Engine) QuickInvestigate(project string, r QuickRequest) (Incident, err
 			if choice.Message == "" {
 				choice.Message = source.Message
 			}
-			if !containsString(source.Dates, choice.Timestamp) || !containsString(source.Fields, choice.Service) || !containsString(source.Fields, choice.Message) || choice.Environment != "" && !containsString(source.Fields, choice.Environment) || choice.Service == choice.Environment {
+			if !observe.ContainsString(source.Dates, choice.Timestamp) || !observe.ContainsString(source.Fields, choice.Service) || !observe.ContainsString(source.Fields, choice.Message) || choice.Environment != "" && !observe.ContainsString(source.Fields, choice.Environment) || choice.Service == choice.Environment {
 				return Incident{}, errors.New("请核对索引的时间、服务、环境和消息字段")
 			}
 			source.Timestamp, source.Message = choice.Timestamp, choice.Message
 			source.Service, source.Environment = choice.Service, choice.Environment
 		} else {
-			if !containsString(source.Labels, choice.Service) || !validObservationLabel(choice.Service) || choice.Environment != "" && (!validObservationLabel(choice.Environment) || !containsString(source.Labels, choice.Environment)) || choice.Service == choice.Environment {
+			if !observe.ContainsString(source.Labels, choice.Service) || !observe.ValidObservationLabel(choice.Service) || choice.Environment != "" && (!observe.ValidObservationLabel(choice.Environment) || !observe.ContainsString(source.Labels, choice.Environment)) || choice.Service == choice.Environment {
 				return Incident{}, errors.New("请重新选择已发现的标签")
 			}
 			source.Service, source.Environment = choice.Service, choice.Environment
 		}
 		key := fmt.Sprintf("source-%d", i)
-		plans, err := source.checks(&conn, env)
+		plans, err := source.Checks(&conn, env)
 		if err != nil {
 			return Incident{}, err
 		}
@@ -181,64 +170,4 @@ func (e *Engine) QuickInvestigate(project string, r QuickRequest) (Incident, err
 		}
 	}
 	return e.collectIncident(ctx, project, env, checks, conns, true, credential.Redact(r.Question))
-}
-
-func validObservationLabel(label string) bool {
-	if label == "" || len(label) > 120 || strings.HasPrefix(label, "__") {
-		return false
-	}
-	for i, c := range label {
-		if c != '_' && !(c >= 'a' && c <= 'z') && !(c >= 'A' && c <= 'Z') && !(i > 0 && c >= '0' && c <= '9') {
-			return false
-		}
-	}
-	return true
-}
-
-func (s ObservationSource) checks(c *Connection, env Environment) ([]Check, error) {
-	if c.Kind == "grafana" {
-		g := *c.Grafana
-		g.Datasources = []GrafanaDatasource{{UID: s.UID, Name: s.Name, Type: s.Kind}}
-		c.Grafana = &g
-	}
-	if s.Kind == "elasticsearch" {
-		if s.Timestamp == "" || s.Message == "" {
-			return nil, errors.New("索引缺少时间或日志消息字段")
-		}
-		opt := *c.Elastic
-		opt.Index, opt.TimeField, opt.MessageFields, opt.ServiceField, opt.EnvironmentField = s.Index, s.Timestamp, []string{s.Message}, s.Service, s.Environment
-		c.Elastic = &opt
-		filters := []any{map[string]any{"term": map[string]string{s.Service: env.Service}}}
-		if s.Environment != "" {
-			filters = append(filters, map[string]any{"term": map[string]string{s.Environment: env.Name}})
-		}
-		query, _ := json.Marshal(map[string]any{"bool": map[string]any{"filter": filters}})
-		errorsQuery, _ := json.Marshal(map[string]any{"bool": map[string]any{"filter": filters, "must": map[string]any{"match": map[string]string{s.Message: "error exception timeout fatal 500 502 503 504"}}}})
-		return []Check{{Title: "错误关键词日志", Kind: "log", Query: string(errorsQuery)}, {Title: "服务日志", Kind: "log", Query: string(query)}}, nil
-	}
-	selector := fmt.Sprintf(`%s="%s"`, s.Service, env.Service)
-	if s.Environment != "" {
-		selector += fmt.Sprintf(`,%s="%s"`, s.Environment, env.Name)
-	}
-	if s.Kind == "loki" {
-		return []Check{{Title: "错误日志", Kind: "log", Query: "{" + selector + `} |~ "(?i)error|exception|fatal|timeout|5[0-9][0-9]"`}}, nil
-	}
-	var result []Check
-	if containsString(s.Metrics, "up") || len(s.Metrics) == 0 {
-		result = append(result, Check{Title: "采集目标在线状态", Kind: "metric", Query: "min(up{" + selector + "})", Min: floatPtr(1)})
-	}
-	if m := pickField(s.Metrics, "http_requests_total", "http_server_requests_seconds_count", "http_request_duration_seconds_count"); m != "" {
-		rate := func(filter string) string { return fmt.Sprintf("sum(rate(%s{%s}[%dm]))", m, filter, env.WindowMinutes) }
-		result = append(result, Check{Title: "每秒请求数", Kind: "metric", Query: rate(selector)})
-		if status := pickField(s.Labels, "status", "code", "status_code", "http_status_code"); status != "" {
-			result = append(result, Check{Title: "5xx 占比", Kind: "metric", Unit: "ratio", Query: rate(selector+","+status+`=~"5.."`) + " / " + rate(selector)})
-		}
-	}
-	if m := pickField(s.Metrics, "http_request_duration_seconds_bucket", "http_server_requests_seconds_bucket"); m != "" {
-		result = append(result, Check{Title: "P95 响应时间", Kind: "metric", Unit: "s", Query: fmt.Sprintf("histogram_quantile(0.95,sum by (le) (rate(%s{%s}[%dm])))", m, selector, env.WindowMinutes)})
-	}
-	if len(result) == 0 {
-		return nil, errors.New("没有匹配的常用指标，请使用排查规则指定指标")
-	}
-	return result, nil
 }

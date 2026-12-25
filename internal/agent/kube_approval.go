@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"devops-agent/internal/credential"
+	"devops-agent/internal/deploy"
 	"devops-agent/internal/identity"
 )
 
@@ -30,15 +31,15 @@ func (e *Engine) approveKubeRelease(probe Release) error {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
-	k, err := p.kubeClientFor(env)
+	k, err := p.clusterConfig().KubeClientFor(env)
 	if err != nil {
 		return err
 	}
-	if r.TargetIdentity == "" || k.identity != r.TargetIdentity {
+	if r.TargetIdentity == "" || k.Identity != r.TargetIdentity {
 		return errors.New("集群、Context 或命名空间已变化，请重新预览")
 	}
-	manifest := manifestOnly(env)
-	var plan manifestPlan
+	manifest := deploy.ManifestOnly(env)
+	var plan deploy.ManifestPlan
 	if r.Mode == "清单" {
 		img := r.Image
 		if manifest {
@@ -50,7 +51,7 @@ func (e *Engine) approveKubeRelease(probe Release) error {
 			}
 			plan, err = releaseManifestPlan(r.Project, r, env, img)
 		} else {
-			plan, err = buildManifestPlan(r.Project, env, img)
+			plan, err = deploy.BuildManifestPlan(r.Project, env, img)
 		}
 		if err != nil {
 			return err
@@ -61,7 +62,7 @@ func (e *Engine) approveKubeRelease(probe Release) error {
 	}
 
 	if manifest {
-		statuses := k.workloadStatuses(ctx, r.Targets)
+		statuses := k.WorkloadStatuses(ctx, r.Targets)
 		if len(statuses) == 0 {
 			return errors.New("无法读取清单工作负载的当前状态")
 		}
@@ -79,14 +80,14 @@ func (e *Engine) approveKubeRelease(probe Release) error {
 		}
 
 	} else {
-		w, err := k.workload(ctx, env)
+		w, err := k.Workload(ctx, env)
 		if err != nil {
 			return err
 		}
-		if !sameImage(w.Image, r.PreviousImage) {
+		if !deploy.SameImage(w.Image, r.PreviousImage) {
 			return errors.New("当前版本已变化，请重新预览")
 		}
-		if sameImage(w.Image, r.Image) {
+		if deploy.SameImage(w.Image, r.Image) {
 			return errors.New("目标版本已在运行")
 		}
 	}
@@ -109,7 +110,7 @@ func (e *Engine) approveKubeRelease(probe Release) error {
 	}
 
 	if r.Mode == "清单" {
-		err = k.applyManifestPlanTracked(ctx, env, plan, false, func(i int, state string, cause error) error {
+		err = k.ApplyManifestPlanTracked(ctx, env, plan, false, func(i int, state string, cause error) error {
 			r.Resources[i].State = state
 			if cause != nil {
 				r.Resources[i].Problem = credential.Redact(cause.Error())
@@ -117,7 +118,7 @@ func (e *Engine) approveKubeRelease(probe Release) error {
 			return put(e.db, "release", r.ID, r)
 		})
 	} else {
-		err = k.setImage(ctx, env, r.Image, r.ID)
+		err = k.SetImage(ctx, env, r.Image, r.ID)
 	}
 	if err != nil {
 		r.State, r.Problem = "待核对", credential.Redact(err.Error())
@@ -130,10 +131,10 @@ func (e *Engine) approveKubeRelease(probe Release) error {
 	r.State, r.Problem = "执行中", ""
 	r.AppliedAt = identity.Now()
 	if manifest {
-		if latest := k.workloadStatuses(ctx, r.Targets); len(latest) > 0 {
+		if latest := k.WorkloadStatuses(ctx, r.Targets); len(latest) > 0 {
 			r.Rollout = latest[0]
 		}
-	} else if latest, readErr := k.workload(ctx, env); readErr == nil {
+	} else if latest, readErr := k.Workload(ctx, env); readErr == nil {
 		r.Rollout = latest
 	}
 	return put(e.db, "release", r.ID, r)
