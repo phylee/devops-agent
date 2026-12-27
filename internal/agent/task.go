@@ -44,7 +44,9 @@ type Message struct {
 }
 
 type Task struct {
-	AgentSession  string `json:",omitempty"`
+	LiveText      string        `json:",omitempty"`
+	Approval      *ApprovalView `json:",omitempty"`
+	AgentSession  string        `json:",omitempty"`
 	History       HistoryContext
 	PendingUndone []string `json:",omitempty"`
 	PendingFiles  []string `json:",omitempty"`

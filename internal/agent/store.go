@@ -15,6 +15,7 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 
 	"devops-agent/internal/coding"
+	"devops-agent/internal/coding/codex"
 	"devops-agent/internal/credential"
 	"devops-agent/internal/identity"
 	mcpclient "devops-agent/internal/mcp"
@@ -23,6 +24,7 @@ import (
 )
 
 type Engine struct {
+	live     sync.Map // task ID -> *liveTurn, never persisted
 	runtimes map[string]coding.Runtime
 	*llm.Service
 	*pipelines.Catalog
@@ -83,7 +85,7 @@ func Open(dir string, notify func(string)) (*Engine, error) {
 		db.Close()
 		return nil, err
 	}
-	e := &Engine{runtimes: map[string]coding.Runtime{}, Service: &llm.Service{Dir: dir}, lock: lock, db: db, Dir: dir, workers: map[string]context.CancelFunc{}, sessions: map[string]*mcpclient.Connection{}, notify: notify}
+	e := &Engine{runtimes: map[string]coding.Runtime{codex.ID: codex.Runtime{}}, Service: &llm.Service{Dir: dir}, lock: lock, db: db, Dir: dir, workers: map[string]context.CancelFunc{}, sessions: map[string]*mcpclient.Connection{}, notify: notify}
 	e.Catalog = pipelines.NewCatalog(dir, e.loadCI)
 	if err = e.initSnapshots(); err != nil {
 		db.Close()

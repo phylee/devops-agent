@@ -153,6 +153,9 @@ func (e *Engine) ChatContext(project, id string, compact bool) (HistoryContext, 
 	}
 	t.updateHistory(false)
 	if compact {
+		if t.AgentID != coding.Builtin {
+			return HistoryContext{}, errors.New("外部会话上下文由 Agent 管理")
+		}
 		if e.workers[id] != nil || t.ArchivedAt != "" {
 			return HistoryContext{}, errors.New("运行中或已归档的会话无法压缩")
 		}

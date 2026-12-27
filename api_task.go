@@ -2,6 +2,7 @@ package main
 
 import (
 	"devops-agent/internal/agent"
+	"devops-agent/internal/coding/codex"
 )
 
 func (a *App) Create(r agent.Request) (string, error)               { return a.core.Create(r) }
@@ -43,3 +44,8 @@ func (a *App) SendWithModel(k, text, modelID string) error {
 	return a.core.SendWithModel(k, text, modelID)
 }
 func (a *App) ResumeWithModel(k, modelID string) error { return a.core.ResumeWithModel(k, modelID) }
+
+func (a *App) CodexInfo() codex.Info { return codex.Detect(a.ctx) }
+func (a *App) DecideApproval(project, id, request string, allow bool) error {
+	return a.core.DecideApproval(project, id, request, allow)
+}

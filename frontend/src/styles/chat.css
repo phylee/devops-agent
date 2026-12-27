@@ -789,3 +789,15 @@ button.fileChip:hover {
     display: none;
   }
 }
+
+#codexOptions { min-width: 0; max-width: 42%; }
+#codexOptions .picker { max-width: 100%; }
+.codexStatus { color: var(--muted); font-size: 12px; margin-bottom: 8px; }
+.agentApproval {
+  border: 1px solid var(--accent);
+  background: var(--raised);
+  padding: 16px;
+  border-radius: 10px;
+  margin-block: 12px;
+}
+.agentApproval pre { max-height: 240px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }

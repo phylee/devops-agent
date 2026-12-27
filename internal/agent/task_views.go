@@ -86,6 +86,9 @@ func (e *Engine) TaskMessages(project, id string, before int) (Task, error) {
 	t.AgentID = coding.AgentID(t.AgentID)
 	err = json.Unmarshal(page, &t.Messages)
 	t.MessageOffset = end - len(t.Messages)
+	if before == 0 && t.Status == "运行中" {
+		e.liveView(&t)
+	}
 	if err == nil && before == 0 && len(t.Messages) > 0 && t.Messages[len(t.Messages)-1].Role == "user" {
 		t.PendingFiles, err = e.changePaths(id, end)
 	}

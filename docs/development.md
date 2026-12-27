@@ -23,6 +23,16 @@
 
 `internal/agent` 负责数据库、任务生命周期、授权和跨模块协调。`types.go` 用类型别名保留桌面接口。各业务包不依赖 `agent`。新增桌面操作时，在对应的 `api_*.go` 中添加 App 方法。修改 Go 代码后需重启开发进程。
 
+## Coding Agent
+
+`internal/coding/runtime.go` 定义 Runtime、Session、Turn 和事件。任务层负责生命周期和持久化，`internal/coding/codex/` 用 JSONL 与本地 Codex App Server 通信。流式文本和审批只在内存中保留。原生线程 ID 在发起本轮前保存，恢复失败时不会静默创建新线程。
+
+常规测试使用协议样例。安装 Codex CLI 后可以按需运行以下集成测试。
+
+- `DEVOPS_CODEX_LOCAL=1 go test -count=1 ./internal/coding/codex -run TestLocalServer` 使用临时配置、本地模拟模型与真实 CLI 验证两轮对话和取消。
+- `DEVOPS_CODEX_TEST=1 go test -count=1 -v ./internal/coding/codex -run TestInstalledCodex` 检查本机账户和模型列表。
+- `DEVOPS_CODEX_TURN=1 go test -count=1 ./internal/coding/codex -run TestRealConversation` 使用当前账户在临时目录发送两轮测试消息，会消耗模型额度。
+
 ## 测试和构建
 
 - `make test-ui` 运行 `frontend/tests` 中的 Bun 测试。测试使用独立的 `harness.ts` 入口加载实际页面模块，生产包不包含测试入口。

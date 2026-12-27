@@ -54,6 +54,7 @@ function chatItem(t: any) {
     '</span></span><span class="chatPreview">' +
     esc(firstLine(preview, 110)) +
     '</span><span class="chatMeta">' +
+    (t.AgentID === 'codex' ? 'Codex · ' : '内置 Agent · ') +
     esc(when(t.Updated)) +
     ' · ' +
     t.MessageCount +

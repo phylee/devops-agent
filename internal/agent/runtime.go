@@ -58,7 +58,15 @@ func (e *Engine) dispatch(ctx context.Context, t *Task) (coding.Result, error) {
 		return coding.Result{}, err
 	}
 	defer session.Close()
-	return session.Send(ctx, coding.Turn{Prompt: t.Messages[len(t.Messages)-1].Text, Emit: func(ev coding.Event) error {
+	live := &liveTurn{project: t.Project}
+	if r.Capabilities().Streaming || r.Capabilities().Approvals {
+		e.live.Store(t.ID, live)
+		defer e.live.Delete(t.ID)
+	}
+	return session.Send(ctx, coding.Turn{Approve: func(ctx context.Context, a coding.Approval) bool { return e.ask(ctx, t.ID, live, a) }, Prompt: t.Messages[len(t.Messages)-1].Text, Emit: func(ev coding.Event) error {
+		if ev.Delta != "" && live.append(ev.Delta) {
+			e.changed(t.ID)
+		}
 		if ev.SessionID != "" {
 			t.AgentSession = ev.SessionID
 			return e.save(t, "已连接 Agent 会话")

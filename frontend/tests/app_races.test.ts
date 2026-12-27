@@ -56,6 +56,7 @@ test('actual page loaders, send and deployment preview discard old project work'
       { ID: 'm1', Name: 'one', Model: 'one' },
       { ID: 'm2', Model: 'two' },
     ],
+    CodexInfo: async () => ({ Models: ['test-codex'], Account: 'chatgpt', Version: 'test' }),
     Settings: async () => ({ ModelID: 'm1' }),
     Project: async (path: string) => ({ Path: path }),
     TaskSummaries: (path: string) =>
@@ -126,6 +127,24 @@ test('actual page loaders, send and deployment preview discard old project work'
   await sending;
   expect(createRequests[0].ModelID).toBe('m2');
   expect(createRequests[0].Project).toBe('A');
+  expect(createRequests[0].AgentID).toBe('builtin');
+  node('chatAgent').value = 'codex';
+  node('chatAgent').onchange();
+  await tick();
+  expect(node('codexOptions').innerHTML).toContain('test-codex');
+  node('chatAgent').disabled = false;
+  node('codexModel').value = 'test-codex';
+  node('goal').value = 'fix B';
+  const pending = deferred<string>();
+  api.Create = (r: any) => { createRequests.push(r); return pending.promise; };
+  const codexSend = h.sendTask();
+  await tick();
+  expect(createRequests[1].AgentID).toBe('codex');
+  expect(createRequests[1].ModelID).toBe('test-codex');
+  await h.openPage(0, 'deploy');
+  pending.resolve('created-for-B');
+  await codexSend;
+  await h.openPage(1, 'tasks');
   expect(h.state()).toEqual({ path: 'B', activeChat: '' });
   await h.openPage(0, 'deploy');
   slowPlatform = deferred();

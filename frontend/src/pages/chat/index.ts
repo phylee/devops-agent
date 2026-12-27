@@ -23,7 +23,7 @@ const { messageRows, threadMessages, loadOlder, liveTail, chatEmpty } = messageV
   refreshMsgs
 );
 let sending = false;
-const { prepareComposer, composer, selectedModel } = createComposer(sendTask);
+const { prepareComposer, composer, selectedModel, selectedAgent } = createComposer(sendTask);
 let pendingRefresh = false,
   pollTimer: any;
 function contextUsage(h: any) {
@@ -61,7 +61,7 @@ function threadStatus(t: any) {
   const running = t.Status === '运行中',
     msgs = t.Messages || [],
     last = msgs[msgs.length - 1];
-  const controls = [button(('上下文 ' + contextUsage(t.History)).trim(), () => showContext(t), 'quiet')];
+  const controls = t.AgentID === 'codex' ? [] : [button(('上下文 ' + contextUsage(t.History)).trim(), () => showContext(t), 'quiet')];
   if (t.BuildSource) {
     const source: BuildSource = t.BuildSource;
     controls.push(button('来源构建', () => inspectBuild(source.URL)));
@@ -81,7 +81,7 @@ function threadStatus(t: any) {
         await refreshMsgs();
       })
     );
-  else if (!t.ArchivedAt && last?.Role === 'assistant')
+  else if (t.AgentID !== 'codex' && !t.ArchivedAt && last?.Role === 'assistant')
     controls.push(
       button(
         '重新生成',
@@ -200,6 +200,7 @@ async function sendTask() {
     report('先描述要改什么');
     return;
   }
+  if (el<HTMLInputElement>('chatAgent')?.disabled) return;
   const chosen = selectedModel();
   const path = session.project.Path,
     id = session.activeChat,
@@ -216,6 +217,7 @@ async function sendTask() {
     const created = id
       ? (await backend().SendWithModel(id, goal, chosen), id)
       : await backend().Create({
+          AgentID: selectedAgent(),
           ModelID: chosen,
           Project: path,
           Goal: goal,
@@ -230,6 +232,7 @@ async function sendTask() {
       buildDrafts.delete(path);
       incidentDrafts.delete(path);
       modelDrafts.delete(draftKey);
+      modelDrafts.delete(draftKey + '|codex');
     }
     if (id && viewIdentity() === stamp) {
       await refreshMsgs().catch(report);
@@ -318,7 +321,7 @@ async function refreshMsgs() {
           'beforebegin',
           messageRows({ ...t, MessageOffset: count, Messages: t.Messages.slice(count - start) })
         );
-      if (previous?.Status !== t.Status || JSON.stringify(previous?.LiveSteps) !== JSON.stringify(t.LiveSteps)) {
+      if (previous?.Status !== t.Status || previous?.LiveText !== t.LiveText || previous?.Approval?.ID !== t.Approval?.ID || JSON.stringify(previous?.LiveSteps) !== JSON.stringify(t.LiveSteps)) {
         const opened = Array.from(tail.querySelectorAll('details'), (d) => d.open);
         tail.innerHTML = liveTail(t);
         tail.querySelectorAll('details').forEach((d, i) => {

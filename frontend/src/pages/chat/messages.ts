@@ -91,7 +91,7 @@ export function messageView(getTask: () => any, refreshMsgs: () => Promise<void>
           ? changeButtons(task, index, m.Files, m.Undone)
           : '<div class="changed">' +
             m.Files.map((path: string) => '<span class="fileChip">' + esc(path) + '</span>').join('') +
-            '<small>旧记录没有快照，无法查看差异或撤销</small></div>'
+            '<small>未记录快照，无法自动撤销。可展开执行过程查看变更。</small></div>'
         : '';
     if (agent)
       return (
@@ -182,7 +182,17 @@ export function messageView(getTask: () => any, refreshMsgs: () => Promise<void>
       );
     const live = t.LiveSteps || [];
     if (live.length) parts.push(liveStepsHtml(live, t.Status === '运行中'));
-    if (t.Status === '运行中' && !live.length)
+    if (t.LiveText) parts.push('<div class="msgRow agent"><div class="md">' + md(t.LiveText) + '</div></div>');
+    if (t.Approval) {
+      const decide = async (allow:boolean) => {
+        await api().DecideApproval(t.Project,t.ID,t.Approval.ID,allow);
+        await refreshMsgs();
+      };
+      parts.push('<section class="agentApproval"><b>Codex 请求' + esc(t.Approval.Kind) +
+        '</b><pre>' + esc(t.Approval.Detail) + '</pre><div class="actions">' +
+        button('拒绝', () => decide(false)) + button('允许本次', () => decide(true),'primary') + '</div></section>');
+    }
+    if (t.Status === '运行中' && !live.length && !t.LiveText && !t.Approval)
       parts.push(
         '<div class="msgRow agent"><span class="avatar" aria-hidden="true">' +
           icon('terminal') +
