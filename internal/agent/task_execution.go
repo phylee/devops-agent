@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 
+	"devops-agent/internal/coding"
 	"devops-agent/internal/credential"
 	"devops-agent/internal/identity"
 	llm "devops-agent/internal/model"
@@ -23,7 +24,8 @@ func (e *Engine) execute(ctx context.Context, t *Task) error {
 	if err := e.save(t, "开始处理消息"); err != nil {
 		return err
 	}
-	reply, files, steps, err := e.runTurn(ctx, t)
+	result, err := e.dispatch(ctx, t)
+	reply, files, steps := result.Text, result.Files, result.Steps
 	if err != nil {
 		return err
 	}
@@ -36,7 +38,7 @@ func (e *Engine) execute(ctx context.Context, t *Task) error {
 	} else if len(paths) > 0 {
 		files = paths
 	}
-	t.Messages = append(t.Messages, Message{Role: "assistant", Text: text, At: identity.Now(), Files: files, Steps: steps, Recorded: len(files) > 0, Undone: t.PendingUndone})
+	t.Messages = append(t.Messages, Message{Role: "assistant", Text: text, At: identity.Now(), Files: files, Steps: steps, Recorded: coding.AgentID(t.AgentID) == coding.Builtin && len(files) > 0, Undone: t.PendingUndone})
 	t.PendingUndone = nil
 	t.LiveSteps = nil
 	t.Summary = firstLine(text)

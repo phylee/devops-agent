@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"devops-agent/internal/coding"
 	"devops-agent/internal/credential"
 	"devops-agent/internal/identity"
 	"devops-agent/internal/textutil"
@@ -14,6 +15,7 @@ import (
 )
 
 type Request struct {
+	AgentID              string `json:",omitempty"`
 	ModelID              string
 	Project, Goal, Skill string
 	IncidentID           string
@@ -24,12 +26,7 @@ type Request struct {
 }
 
 // Step 记录一轮对话中实际执行的一个动作，用于在回答下方展示执行过程。
-type Step struct {
-	Kind, Target, Detail string
-	Error                string `json:",omitempty"`
-	Input                string `json:",omitempty"`
-	Output               string `json:",omitempty"`
-}
+type Step = coding.Step
 
 // Message 是一轮对话中的一条消息。助手消息里的 Files 记录本轮改写的仓库文件，
 // Steps 记录读取、搜索、写入、MCP 调用等执行步骤。
@@ -47,6 +44,7 @@ type Message struct {
 }
 
 type Task struct {
+	AgentSession  string `json:",omitempty"`
 	History       HistoryContext
 	PendingUndone []string `json:",omitempty"`
 	PendingFiles  []string `json:",omitempty"`
@@ -89,7 +87,9 @@ func (e *Engine) Tasks(path string) ([]Task, error) {
 	return out, rows.Err()
 }
 func (e *Engine) Task(k string) (Task, error) {
-	return get[Task](e, "task", k)
+	t, err := get[Task](e, "task", k)
+	t.AgentID = coding.AgentID(t.AgentID)
+	return t, err
 }
 
 func (e *Engine) Create(r Request) (string, error) {
@@ -106,15 +106,15 @@ func (e *Engine) Create(r Request) (string, error) {
 			return "", errors.New("文件路径无效")
 		}
 	}
-	cfg, err := e.SettingsForModel(r.ModelID)
+	cfg, err := e.taskSettings(r.AgentID, r.ModelID)
 	if err != nil {
 		return "", err
 	}
-	if cfg.Model == "" {
-		return "", errors.New("请先保存模型设置")
+	if coding.AgentID(r.AgentID) != coding.Builtin && (r.Skill != "" || r.IncidentID != "") {
+		return "", errors.New("外部 Agent 暂不支持自动附加技能或排查证据")
 	}
 	k := identity.NewID()
-	t := Task{Request: Request{Project: r.Project, Skill: r.Skill, IncludeChanges: r.IncludeChanges, IncidentID: r.IncidentID},
+	t := Task{Request: Request{AgentID: coding.AgentID(r.AgentID), Project: r.Project, Skill: r.Skill, IncludeChanges: r.IncludeChanges, IncidentID: r.IncidentID},
 		ID: k, Base: p.Head, Status: "已创建", Config: cfg,
 		Messages: []Message{{Role: "user", Text: strings.TrimSpace(r.Goal), At: identity.Now()}}}
 	if r.BuildSource != nil {
@@ -154,18 +154,20 @@ func (e *Engine) Create(r Request) (string, error) {
 		}
 		t.SkillVersion = s.Version
 	}
-	bindings, err := e.Bindings(p.Path)
-	if err != nil {
-		return "", err
-	}
-	for _, b := range bindings {
-		if b.Enabled {
-			t.Skills = append(t.Skills, b)
+	if t.AgentID == coding.Builtin {
+		bindings, err := e.Bindings(p.Path)
+		if err != nil {
+			return "", err
 		}
-	}
-	t.Tools, err = e.Grants(p.Path)
-	if err != nil {
-		return "", err
+		for _, b := range bindings {
+			if b.Enabled {
+				t.Skills = append(t.Skills, b)
+			}
+		}
+		t.Tools, err = e.Grants(p.Path)
+		if err != nil {
+			return "", err
+		}
 	}
 	if err = e.save(&t, "开始新对话"); err != nil {
 		return "", err
@@ -205,7 +207,7 @@ func (e *Engine) SendWithModel(k, text, modelID string) error {
 		return errors.New("上一条消息尚未回复，请先点“继续”")
 	}
 	if modelID != "" {
-		if t.Config, err = e.SettingsForModel(modelID); err != nil {
+		if t.Config, err = e.taskSettings(t.AgentID, modelID); err != nil {
 			return err
 		}
 	}
@@ -246,13 +248,14 @@ func (e *Engine) resume(k, modelID string) error {
 	if len(t.Messages) == 0 || t.Messages[len(t.Messages)-1].Role != "user" {
 		return errors.New("没有待回复的消息")
 	}
-	cfg, err := e.SettingsForModel(modelID)
+	if modelID == "" && t.AgentID != coding.Builtin {
+		modelID = t.Config.ModelID
+	}
+	cfg, err := e.taskSettings(t.AgentID, modelID)
 	if err != nil {
 		return err
 	}
-	if cfg.Model == "" {
-		return errors.New("请先保存模型设置")
-	}
+
 	t.Config = cfg
 	minutes := cfg.Minutes
 	if minutes == 0 {

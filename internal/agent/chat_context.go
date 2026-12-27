@@ -7,6 +7,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"devops-agent/internal/coding"
 	"devops-agent/internal/credential"
 	"devops-agent/internal/identity"
 	llm "devops-agent/internal/model"
@@ -184,6 +185,9 @@ func (e *Engine) Regenerate(project, id, model string, count int) error {
 	}
 	if t.Project != project || t.ArchivedAt != "" || count != len(t.Messages) || count < 2 || t.Messages[count-1].Role != "assistant" {
 		return errors.New("会话已变化或没有可重新生成的回答")
+	}
+	if t.AgentID != coding.Builtin {
+		return errors.New("外部 Agent 暂不支持重新生成")
 	}
 	cfg, err := e.SettingsForModel(model)
 	if err != nil {

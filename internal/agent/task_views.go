@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"time"
 
+	"devops-agent/internal/coding"
 	"devops-agent/internal/identity"
 	llm "devops-agent/internal/model"
 )
 
 type TaskSummary struct {
+	AgentID                                                           string
 	ID, Project, Title, Preview, Status, Updated, Problem, ArchivedAt string
 	MessageCount                                                      int
 }
@@ -24,7 +26,7 @@ func (e *Engine) TaskSummaries(project string, archived bool, offset int) (TaskP
 	if offset < 0 {
 		return out, errors.New("分页位置无效")
 	}
-	rows, err := e.db.Query(`SELECT id, json_extract(data,'$.Project'),
+	rows, err := e.db.Query(`SELECT id, json_extract(data,'$.Project'), COALESCE(json_extract(data,'$.AgentID'),'builtin'),
  COALESCE(substr(json_extract(data,'$.Messages[0].Text'),1,200),''),
  COALESCE(substr(json_extract(data,'$.Summary'),1,300),''),
  COALESCE(json_extract(data,'$.Status'),''), COALESCE(json_extract(data,'$.Updated'),''),
@@ -39,7 +41,7 @@ func (e *Engine) TaskSummaries(project string, archived bool, offset int) (TaskP
 	defer rows.Close()
 	for rows.Next() {
 		var t TaskSummary
-		if err := rows.Scan(&t.ID, &t.Project, &t.Title, &t.Preview, &t.Status, &t.Updated, &t.Problem, &t.ArchivedAt, &t.MessageCount); err != nil {
+		if err := rows.Scan(&t.ID, &t.Project, &t.AgentID, &t.Title, &t.Preview, &t.Status, &t.Updated, &t.Problem, &t.ArchivedAt, &t.MessageCount); err != nil {
 			return out, err
 		}
 		out.Items = append(out.Items, t)
@@ -68,7 +70,7 @@ func (e *Engine) TaskMessages(project, id string, before int) (Task, error) {
 	err := e.db.QueryRow(`WITH selected AS (
  SELECT data,min(json_array_length(data,'$.Messages'),coalesce(nullif(?,0),json_array_length(data,'$.Messages'))) AS stop
  FROM objects WHERE kind='task' AND id=? AND json_extract(data,'$.Project')=?)
- SELECT json_object('Status',data->'Status','Updated',data->'Updated','Problem',data->'Problem',
+ SELECT json_object('AgentID',data->'AgentID','Status',data->'Status','Updated',data->'Updated','Problem',data->'Problem',
  'BuildSource',data->'BuildSource','PendingUndone',data->'PendingUndone','History',data->'History','Skill',data->'Skill','ArchivedAt',data->'ArchivedAt','Config',data->'Config','LiveSteps',data->'LiveSteps'),
  stop,(SELECT json_group_array(json_object('Text',m.value->'Text','Role',m.value->'Role','At',m.value->'At',
  'Recorded',m.value->'Recorded','Regenerated',m.value->'Regenerated','Undone',m.value->'Undone','Files',m.value->'Files','StepsCount',json_array_length(m.value,'$.Steps')) ORDER BY m.key)
@@ -81,6 +83,7 @@ func (e *Engine) TaskMessages(project, id string, before int) (Task, error) {
 		return Task{}, err
 	}
 	t.ID, t.Project = id, project
+	t.AgentID = coding.AgentID(t.AgentID)
 	err = json.Unmarshal(page, &t.Messages)
 	t.MessageOffset = end - len(t.Messages)
 	if err == nil && before == 0 && len(t.Messages) > 0 && t.Messages[len(t.Messages)-1].Role == "user" {
