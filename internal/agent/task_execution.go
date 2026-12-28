@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"devops-agent/internal/coding"
 	rules "devops-agent/internal/coding/builtin"
@@ -21,12 +22,18 @@ func (e *Engine) execute(ctx context.Context, t *Task) error {
 	t.Problem = ""
 	t.Status = "运行中"
 	t.Attempts = 0
-	t.LiveSteps = nil
+	started := time.Now()
+	if coding.AgentID(t.AgentID) != coding.Builtin {
+		t.LiveSteps = nil
+	}
 	if err := e.save(t, "开始处理消息"); err != nil {
 		return err
 	}
 	result, err := e.dispatch(ctx, t)
 	reply, files, steps := result.Text, result.Files, result.Steps
+	if coding.AgentID(t.AgentID) == coding.Builtin {
+		t.Progress.Millis += time.Since(started).Milliseconds()
+	}
 	if err != nil {
 		return err
 	}
@@ -39,7 +46,14 @@ func (e *Engine) execute(ctx context.Context, t *Task) error {
 	} else if len(paths) > 0 {
 		files = paths
 	}
-	t.Messages = append(t.Messages, Message{Role: "assistant", Text: text, At: identity.Now(), Files: files, Steps: steps, Recorded: coding.AgentID(t.AgentID) == coding.Builtin && len(files) > 0, Undone: t.PendingUndone})
+	var stats *TurnStats
+	if coding.AgentID(t.AgentID) == coding.Builtin {
+		v := t.Progress
+
+		stats = &v
+		t.Progress = TurnStats{}
+	}
+	t.Messages = append(t.Messages, Message{Stats: stats, Role: "assistant", Text: text, At: identity.Now(), Files: files, Steps: steps, Recorded: coding.AgentID(t.AgentID) == coding.Builtin && len(files) > 0, Undone: t.PendingUndone})
 	t.PendingUndone = nil
 	t.LiveSteps = nil
 	t.Summary = firstLine(text)
@@ -90,6 +104,13 @@ func (e *Engine) runTurn(ctx context.Context, t *Task) (string, []string, []Step
 		return base + "\n\n## 本项目可用的 Skill 与工具\n" + textutil.CutText(string(catalog), 32768) + "\n\n## 项目状态\n" + overview
 	}
 	current := t.Messages[len(t.Messages)-1].Text
+	previous := len(t.LiveSteps)
+	if previous > 0 {
+		if paths, x := e.changePaths(t.ID, len(t.Messages)); x == nil {
+			current += "\n已记录文件：" + strings.Join(paths, ", ")
+		}
+		current += "\n中断前执行记录（仅作参考，先核对文件，禁止重放有副作用的操作）：\n" + stepMemory(t.LiveSteps)
+	}
 	buildMessages := func(withTools bool) []llm.ChatMessage {
 		messages := []llm.ChatMessage{{Role: "system", Content: systemFor(withTools)}}
 		messages = append(messages, history...)
@@ -141,9 +162,12 @@ func (e *Engine) runTurn(ctx context.Context, t *Task) (string, []string, []Step
 		if a.Edit != nil || a.Write != nil || a.Delete != "" {
 			verified = false
 		}
+		if previous > 0 && a.Tool != nil && !e.approve(ctx, t, "恢复后调用 MCP 工具", a.Tool.Server+"/"+a.Tool.Tool+"\n请核对中断前是否已经执行。") {
+			return "未授权重试"
+		}
 		return e.applyAction(ctx, t, root, a, changed)
 	}
-	for step, round := 0, 0; step < budget && round < budget+5; round++ {
+	for step, round := t.Progress.Calls, 0; step < budget && round < budget+5; round++ {
 		if err := ctx.Err(); err != nil {
 			return "", nil, nil, err
 		}
@@ -153,10 +177,24 @@ func (e *Engine) runTurn(ctx context.Context, t *Task) (string, []string, []Step
 		if withTools {
 			activeTools = tools
 		}
-		result, err := e.ChatWithTools(ctx, t.Config, messages, activeTools)
+		t.Progress.Requests++
+		live, _ := e.live.Load(t.ID)
+		if live != nil {
+			l := live.(*liveTurn)
+			l.mu.Lock()
+			l.text = nil
+			l.mu.Unlock()
+		}
+		result, err := e.Turn(ctx, t.Config, messages, activeTools, func(delta string) {
+			if live != nil && live.(*liveTurn).append(delta) {
+				e.changed(t.ID)
+			}
+		})
+		t.Progress.Input += result.Usage.Input
+		t.Progress.Output += result.Usage.Output
 		if err != nil {
 			// 有些 OpenAI 兼容端点不接受 tools 参数；首个请求失败时退回 JSON 动作协议。
-			if withTools && len(t.LiveSteps) == 0 && toolsUnsupported(err) {
+			if withTools && len(t.LiveSteps) == previous && toolsUnsupported(err) {
 				withTools = false
 				invalid = 0
 				messages = buildMessages(false)
@@ -182,6 +220,7 @@ func (e *Engine) runTurn(ctx context.Context, t *Task) (string, []string, []Step
 					break
 				}
 				step++
+				t.Progress.Calls = step
 				call := result.ToolCalls[i]
 				action, convErr := actionFromToolCall(call)
 				if convErr != nil {
@@ -212,7 +251,7 @@ func (e *Engine) runTurn(ctx context.Context, t *Task) (string, []string, []Step
 		if looksLikeDSML(content) {
 			// 端点可能忽略 tools 参数，把原生工具标记当成文本返回。首个响应时
 			// 直接退回 JSON 动作协议，避免把 DSML 当成最终回复展示给用户。
-			if withTools && len(t.LiveSteps) == 0 {
+			if withTools && len(t.LiveSteps) == previous {
 				withTools = false
 				invalid = 0
 				messages = buildMessages(false)
@@ -236,6 +275,7 @@ func (e *Engine) runTurn(ctx context.Context, t *Task) (string, []string, []Step
 			if final {
 				checks++
 				step++
+				t.Progress.Calls = step
 				args, _ := json.Marshal(map[string]any{"argv": check})
 				result := run(agentAction{Op: "run_command", Args: args})
 				if ctx.Err() != nil {
@@ -270,13 +310,14 @@ func (e *Engine) runTurn(ctx context.Context, t *Task) (string, []string, []Step
 			}
 			continue
 		}
+		step++
+		t.Progress.Calls = step
 		out := run(action)
 		messages = append(messages, llm.ChatMessage{Role: "assistant", Content: result.Content})
 		if strings.TrimSpace(out) == "" {
 			out = "动作已执行。"
 		}
 		messages = append(messages, llm.ChatMessage{Role: "user", Content: "## 工具结果\n" + textutil.CutText(out, toolResultLimit)})
-		step++
 	}
 
 	if ctx.Err() != nil {

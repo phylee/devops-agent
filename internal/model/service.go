@@ -5,6 +5,7 @@ import (
 )
 
 type Service struct {
-	Dir string
-	mu  sync.Mutex
+	noStream sync.Map
+	Dir      string
+	mu       sync.Mutex
 }

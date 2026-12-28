@@ -25,6 +25,7 @@ func Tools(mode string) []map[string]any {
 	boolean := map[string]any{"type": "boolean"}
 	str := map[string]any{"type": "string"}
 	all := []map[string]any{
+		fn("plan", "For complex work, publish and update a short checklist. Prefix completed items with ✓.", map[string]any{"items": map[string]any{"type": "array", "items": str}}, "items"),
 		fn("git_status", "Show project status.", map[string]any{}),
 		fn("git_log", "Recent commits.", map[string]any{}),
 		fn("git_diff", "Show diff stats or one exact file.", map[string]any{"path": path, "staged": boolean}),

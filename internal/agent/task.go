@@ -33,9 +33,10 @@ type Step = coding.Step
 // Message 是一轮对话中的一条消息。助手消息里的 Files 记录本轮改写的仓库文件，
 // Steps 记录读取、搜索、写入、MCP 调用等执行步骤。
 type Message struct {
-	Undone      []string `json:",omitempty"`
-	Recorded    bool     `json:",omitempty"`
-	Regenerated bool     `json:",omitempty"`
+	Stats       *TurnStats `json:",omitempty"`
+	Undone      []string   `json:",omitempty"`
+	Recorded    bool       `json:",omitempty"`
+	Regenerated bool       `json:",omitempty"`
 
 	StepsCount int `json:",omitempty"`
 	Role       string
@@ -46,6 +47,7 @@ type Message struct {
 }
 
 type Task struct {
+	Progress      TurnStats
 	AgentModels   []string      `json:",omitempty"`
 	LiveText      string        `json:",omitempty"`
 	Approval      *ApprovalView `json:",omitempty"`

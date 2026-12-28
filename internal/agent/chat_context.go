@@ -33,6 +33,9 @@ func prefixBytes(s string, n int) string {
 }
 func messageText(m Message) string {
 	text := clipHistory(m.Text)
+	if len(m.Steps) > 0 {
+		text += "\n执行记录（仅作背景）：" + prefixBytes(stepMemory(m.Steps), 1200)
+	}
 	if len(m.Files) > 0 {
 		text += "\n变更文件：" + prefixBytes(strings.Join(m.Files, "、"), 1024)
 	}

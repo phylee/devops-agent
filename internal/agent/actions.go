@@ -252,13 +252,17 @@ func compactMessages(messages []llm.ChatMessage, limit int) {
 	total := 0
 	for _, m := range messages {
 		total += len(m.Content)
+		if len(m.ToolCalls) > 0 {
+			b, _ := json.Marshal(m.ToolCalls)
+			total += len(b)
+		}
 	}
 	if total <= limit {
 		return
 	}
 	toolIndexes := make([]int, 0, 8)
 	for i := range messages {
-		if messages[i].Role == "tool" {
+		if messages[i].Role == "tool" || (messages[i].Role == "user" && strings.HasPrefix(messages[i].Content, "## 工具结果")) {
 			toolIndexes = append(toolIndexes, i)
 		}
 	}
@@ -271,7 +275,7 @@ func compactMessages(messages []llm.ChatMessage, limit int) {
 			continue
 		}
 		total -= len(messages[idx].Content) - 400
-		messages[idx].Content = messages[idx].Content[:400] + "\n…(较早的工具输出已省略)"
+		messages[idx].Content = prefixBytes(messages[idx].Content, 400) + "\n…(较早的工具输出已省略)"
 	}
 	// 第二轮：仍然超限时，只保留最新一条工具结果的完整内容。
 	for n, idx := range toolIndexes {
@@ -282,6 +286,6 @@ func compactMessages(messages []llm.ChatMessage, limit int) {
 			continue
 		}
 		total -= len(messages[idx].Content) - 200
-		messages[idx].Content = messages[idx].Content[:200] + "\n…(较早的工具输出已省略)"
+		messages[idx].Content = prefixBytes(messages[idx].Content, 200) + "\n…(较早的工具输出已省略)"
 	}
 }

@@ -48,7 +48,7 @@ func strictAction(content string) (agentAction, error) {
 	}
 	for k, v := range raw {
 		switch k {
-		case "git_status", "git_log", "git_diff", "run_command":
+		case "plan", "git_status", "git_log", "git_diff", "run_command":
 			return agentAction{Op: k, Args: v}, nil
 		}
 		if k != strings.ToLower(k) {
@@ -70,7 +70,7 @@ type callGuard struct {
 
 func (g *callGuard) check(a agentAction) string {
 	data, _ := json.Marshal(a)
-	key := identity.Digest(data)
+	key := identity.Digest(append(data, a.Args...)) + a.Op
 	if key != g.last {
 		g.last = key
 		g.count = 0

@@ -99,6 +99,7 @@ export function messageView(getTask: () => any, refreshMsgs: () => Promise<void>
         '<div class="msgRow agent"><span class="avatar" aria-hidden="true">' +
         icon('terminal') +
         '</span><div class="agentBody"><div class="msgHead"><b>Agent</b>' +
+        (m.Stats ? '<small>' + m.Stats.Requests + ' 次请求 · ' + m.Stats.Calls + ' 次工具 · ' + (m.Stats.Millis/1000).toFixed(1) + 's' + (m.Stats.Input || m.Stats.Output ? ' · Token 输入 ' + m.Stats.Input + ' / 输出 ' + m.Stats.Output : '') + '</small>' : '') +
         (m.Regenerated ? '<small>重新生成</small>' : '') +
         '<small>' +
         esc(clock(m.At)) +
@@ -182,6 +183,8 @@ export function messageView(getTask: () => any, refreshMsgs: () => Promise<void>
         changeButtons(t, (t.MessageOffset || 0) + (t.Messages || []).length, t.PendingFiles, t.PendingUndone)
       );
     const live = t.LiveSteps || [];
+    const plan = [...live].reverse().find(s => s.Kind==='plan' && s.Output);
+    if (plan) parts.push('<pre class="agentNote">'+esc(plan.Output)+'</pre>');
     if (live.length) parts.push(liveStepsHtml(live, t.Status === '运行中'));
     if (t.LiveText) parts.push('<div class="msgRow agent"><div class="md">' + md(t.LiveText) + '</div></div>');
     if (t.Approval) {

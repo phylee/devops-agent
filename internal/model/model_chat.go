@@ -57,6 +57,8 @@ func (a *ToolCallArguments) UnmarshalJSON(b []byte) error {
 }
 
 type chatResult struct {
+	Usage     Usage
+	Finish    string
 	Content   string
 	ToolCalls []ChatToolCall
 }
@@ -69,6 +71,9 @@ func (e *Service) Chat(ctx context.Context, s Settings, messages []ChatMessage) 
 // chatWithTools 调用 OpenAI 兼容的 /chat/completions。tools 为空时退化为纯文本补全，
 // 这样不支持函数调用的端点仍然可以用 JSON 动作协议工作。
 func (e *Service) ChatWithTools(ctx context.Context, s Settings, messages []ChatMessage, tools []map[string]any) (chatResult, error) {
+	return e.request(ctx, s, messages, tools, nil)
+}
+func (e *Service) request(ctx context.Context, s Settings, messages []ChatMessage, tools []map[string]any, emit func(string)) (chatResult, error) {
 	if err := httpclient.ValidateEndpoint(s.Endpoint); err != nil {
 		return chatResult{}, err
 	}
@@ -81,6 +86,10 @@ func (e *Service) ChatWithTools(ctx context.Context, s Settings, messages []Chat
 	if len(tools) > 0 {
 		payload["tools"] = tools
 		payload["tool_choice"] = "auto"
+	}
+	if emit != nil {
+		payload["stream"] = true
+		payload["stream_options"] = map[string]bool{"include_usage": true}
 	}
 	b, _ := json.Marshal(payload)
 	req, err := http.NewRequestWithContext(ctx, "POST", strings.TrimRight(s.Endpoint, "/")+"/chat/completions", bytes.NewReader(b))
@@ -142,12 +151,20 @@ done:
 		return chatResult{}, err
 	}
 	defer res.Body.Close()
-	body, _ := io.ReadAll(io.LimitReader(res.Body, 8<<20))
+	if res.StatusCode == 200 && strings.Contains(res.Header.Get("Content-Type"), "text/event-stream") {
+		return streamResponse(res.Body, emit)
+	}
+	body, readErr := io.ReadAll(io.LimitReader(res.Body, 8<<20))
+	if readErr != nil {
+		return chatResult{}, readErr
+	}
 	if res.StatusCode != 200 {
 		return chatResult{}, &ModelHTTPError{Status: res.StatusCode, Body: string(body)}
 	}
 	var data struct {
+		Usage   Usage
 		Choices []struct {
+			Finish  string `json:"finish_reason"`
 			Message struct {
 				Content   string         `json:"content"`
 				ToolCalls []ChatToolCall `json:"tool_calls"`
@@ -161,7 +178,7 @@ done:
 		return chatResult{}, errors.New("模型无响应内容")
 	}
 	msg := data.Choices[0].Message
-	return chatResult{Content: msg.Content, ToolCalls: msg.ToolCalls}, nil
+	return chatResult{Usage: data.Usage, Finish: data.Choices[0].Finish, Content: msg.Content, ToolCalls: msg.ToolCalls}, nil
 }
 
 // modelHTTPError 保留响应体，便于判断端点是否支持 tools 参数。

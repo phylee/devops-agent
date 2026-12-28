@@ -14,7 +14,7 @@ type builtin struct {
 }
 
 func (b builtin) Capabilities() coding.Capabilities {
-	return coding.Capabilities{Approvals: true, Resume: true, Models: true, FileChanges: true, Undo: true}
+	return coding.Capabilities{Streaming: true, Approvals: true, Resume: true, Models: true, FileChanges: true, Undo: true}
 }
 func (b builtin) Open(context.Context, coding.Options) (coding.Session, error) { return b, nil }
 func (b builtin) Close()                                                       {}

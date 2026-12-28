@@ -28,6 +28,14 @@ func (e *Engine) extra(ctx context.Context, t *Task, a agentAction) string {
 	var out string
 	var err error
 	switch a.Op {
+	case "plan":
+		var p struct{ Items []string }
+		if json.Unmarshal(a.Args, &p) != nil || len(p.Items) == 0 || len(p.Items) > 16 {
+			err = errors.New("计划需要 1–16 项")
+			break
+		}
+		out = strings.Join(p.Items, "\n")
+		s.Target = "任务计划"
 	case "git_status":
 		out, err = workspace.Git(ctx, t.Project, nil, "status", "--short")
 	case "git_log":

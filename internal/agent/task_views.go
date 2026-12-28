@@ -72,7 +72,7 @@ func (e *Engine) TaskMessages(project, id string, before int) (Task, error) {
  FROM objects WHERE kind='task' AND id=? AND json_extract(data,'$.Project')=?)
  SELECT json_object('Mode',data->'Mode','AgentModels',data->'AgentModels','AgentID',data->'AgentID','Status',data->'Status','Updated',data->'Updated','Problem',data->'Problem',
  'BuildSource',data->'BuildSource','PendingUndone',data->'PendingUndone','History',data->'History','Skill',data->'Skill','ArchivedAt',data->'ArchivedAt','Config',data->'Config','LiveSteps',data->'LiveSteps'),
- stop,(SELECT json_group_array(json_object('Text',m.value->'Text','Role',m.value->'Role','At',m.value->'At',
+ stop,(SELECT json_group_array(json_object('Stats',m.value->'Stats','Text',m.value->'Text','Role',m.value->'Role','At',m.value->'At',
  'Recorded',m.value->'Recorded','Regenerated',m.value->'Regenerated','Undone',m.value->'Undone','Files',m.value->'Files','StepsCount',json_array_length(m.value,'$.Steps')) ORDER BY m.key)
  FROM json_each(data,'$.Messages') m WHERE m.key>=stop-40 AND m.key<stop) FROM selected`, before, id, project).Scan(&meta, &end, &page)
 	if err != nil {
