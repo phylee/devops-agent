@@ -161,7 +161,7 @@ function stepHtml(s: any, expand = false): string {
   if (!body) return '<div class="step">' + base + '</div>';
   const hint = s.Error
     ? '<span class="stepHint err">失败</span>'
-    : s.Kind === 'tool' && !s.Output
+    : (s.Kind === 'tool' || s.Kind === 'run_command') && !s.Output && !s.Detail
     ? '<span class="stepHint">调用中</span>'
     : '<span class="stepHint">结果</span>';
   return (

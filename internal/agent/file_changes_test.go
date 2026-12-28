@@ -44,6 +44,8 @@ func TestTurnUndoAndConflict(t *testing.T) {
 		}
 	}
 	create("z.txt", "password=xyz123\n")
+	e.applyAction(t.Context(), &task, root, agentAction{Read: "answer"}, changed)
+	e.applyAction(t.Context(), &task, root, agentAction{Read: "z.txt"}, changed)
 	act(agentAction{Write: &localWrite{Path: "answer", Content: "first\n"}})
 	act(agentAction{Edit: &workspace.LocalEdit{Path: "answer", Find: "first", Replace: "second"}})
 	act(agentAction{Write: &localWrite{Path: "new.txt", Content: "hello"}})

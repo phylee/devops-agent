@@ -168,6 +168,9 @@ func (e *Engine) recordChange(ctx context.Context, t *Task, root *os.Root, path 
 	if err != nil {
 		return "", err
 	}
+	if before.Exists && t.ReadVersions[path] == "" {
+		return "", errors.New("请先读取文件")
+	}
 	if v := t.ReadVersions[path]; v != "" && (!before.Exists || v != "raw-sha256:"+identity.Digest(before.Data)) {
 		return "", errors.New("文件已变化，请重新读取")
 	}
@@ -213,6 +216,9 @@ func (e *Engine) recordChange(ctx context.Context, t *Task, root *os.Root, path 
 		}
 		if len(text) > 512<<10 || strings.ContainsRune(text, 0) || bytes.IndexByte(before.Data, 0) >= 0 {
 			return "", errors.New("仅支持 512 KB 以内的文本文件")
+		}
+		if before.Exists && len(before.Data) > 0 && strings.TrimSpace(text) == "" && (a.Write == nil || a.Write.Content != "") {
+			return "", errors.New("清空文件需要使用显式空内容 write 并确认")
 		}
 		after.Data = []byte(text)
 	}

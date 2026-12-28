@@ -33,6 +33,7 @@ func (e *Engine) applyAction(ctx context.Context, t *Task, root *os.Root, action
 	// Serialize only operations on the same file; model calls and other files remain concurrent.
 	var path string
 	mutation := false
+	applied := false
 	switch {
 	case action.Tool != nil || action.Skill != "" || action.Tree != nil:
 	case action.Edit != nil:
@@ -65,7 +66,7 @@ func (e *Engine) applyAction(ctx context.Context, t *Task, root *os.Root, action
 			}
 		}
 		defer func() {
-			if mutation && changed[path] {
+			if applied {
 				e.fileOwners.Store(lockKey, t.ID)
 			}
 		}()
@@ -79,7 +80,7 @@ func (e *Engine) applyAction(ctx context.Context, t *Task, root *os.Root, action
 			}
 		}
 		defer func() {
-			if !mutation {
+			if !applied {
 				return
 			}
 			if version, err := workspace.LocalVersion(root, path); err == nil {
@@ -161,9 +162,13 @@ func (e *Engine) applyAction(ctx context.Context, t *Task, root *os.Root, action
 			t.LiveSteps = append(t.LiveSteps, Step{Kind: "edit", Target: rel, Error: textutil.CutText(credential.Redact(err.Error()), 300)})
 			e.save(t, "编辑文件失败 "+rel)
 		} else {
+			applied = true
 			changed[rel] = true
 			observations += "\n" + msg
 			input, _ := json.MarshalIndent(action.Edit, "", "  ")
+			if len(action.Patch) > 0 {
+				input, _ = json.MarshalIndent(action.Patch, "", "  ")
+			}
 			t.LiveSteps = append(t.LiveSteps, Step{Kind: "edit", Target: rel, Input: textutil.CutText(credential.Redact(string(input)), stepOutputLimit), Output: msg})
 			e.save(t, "编辑文件 "+rel)
 		}
@@ -176,6 +181,7 @@ func (e *Engine) applyAction(ctx context.Context, t *Task, root *os.Root, action
 			t.LiveSteps = append(t.LiveSteps, Step{Kind: "write", Target: rel, Error: textutil.CutText(credential.Redact(err.Error()), 300)})
 			e.save(t, "写入文件失败 "+rel)
 		} else {
+			applied = true
 			changed[rel] = true
 			observations += fmt.Sprintf("\n已写入 %s（%d 字节）。", rel, n)
 			input, _ := json.MarshalIndent(map[string]string{"path": rel, "content": action.Write.Content}, "", "  ")
@@ -236,6 +242,7 @@ func (e *Engine) applyAction(ctx context.Context, t *Task, root *os.Root, action
 			t.LiveSteps = append(t.LiveSteps, Step{Kind: "delete", Target: rel, Error: textutil.CutText(credential.Redact(err.Error()), 300)})
 			e.save(t, "删除文件失败 "+rel)
 		} else {
+			applied = true
 			changed[rel] = true
 			observations += "\n已删除 " + rel + "。"
 			t.LiveSteps = append(t.LiveSteps, Step{Kind: "delete", Target: rel})

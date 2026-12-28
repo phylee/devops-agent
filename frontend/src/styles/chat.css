@@ -801,3 +801,16 @@ button.fileChip:hover {
   margin-block: 12px;
 }
 .agentApproval pre { max-height: 240px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.composerBox { position:relative; }
+#chatSuggestions:not([hidden]) {
+  position:absolute; left:12px; bottom:calc(100% + 4px); z-index:6;
+  display:grid; padding:5px; gap:2px; border:1px solid var(--edge);
+  background:var(--surface); border-radius:9px; width:min(480px,95%);
+  max-height:32vh; overflow:auto; box-shadow:var(--shadow);
+}
+#chatSuggestions button {text-align:left; background:transparent; border:0; overflow-wrap:anywhere;}
+#chatSuggestions button:hover { background:var(--raised); }
+#chatMode_btn { min-width:66px; }
+.composerBar .picker:has(#chatMode) { flex:none; }
+.composerBar .picker:has(#chatMode) .pickerList {min-width:110px;}

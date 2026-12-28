@@ -108,6 +108,9 @@ func (e *Engine) Create(r Request) (string, error) {
 	if strings.TrimSpace(r.Goal) == "" {
 		return "", errors.New("请填写需求")
 	}
+	if len(r.Files) > 8 {
+		return "", errors.New("每条消息最多引用 8 个文件")
+	}
 	for _, f := range r.Files {
 		if !workspace.SafePath(f) {
 			return "", errors.New("文件路径无效")
@@ -195,9 +198,17 @@ func (e *Engine) Create(r Request) (string, error) {
 // Send 在已有会话中追加一条用户消息并立即开始处理，历史消息会一起发给模型。
 func (e *Engine) Send(k, text string) error { return e.SendWithModel(k, text, "") }
 func (e *Engine) SendWithModel(k, text, modelID string) error {
-	return e.SendMode(k, text, modelID, "")
+	return e.SendMode(k, text, modelID, "", nil)
 }
-func (e *Engine) SendMode(k, text, modelID, mode string) error {
+func (e *Engine) SendMode(k, text, modelID, mode string, files []string) error {
+	if len(files) > 8 {
+		return errors.New("每条消息最多引用 8 个文件")
+	}
+	for _, path := range files {
+		if !workspace.SafePath(path) {
+			return errors.New("无效引用文件")
+		}
+	}
 	if !rules.Valid(mode) {
 		return errors.New("未知模式")
 	}
@@ -226,6 +237,7 @@ func (e *Engine) SendMode(k, text, modelID, mode string) error {
 	if t.AgentID != coding.Builtin && e.lookupRuntime(t.AgentID) == nil {
 		return errors.New("Agent 已停用或未注册")
 	}
+	t.Files = files
 	if mode != "" && t.AgentID == coding.Builtin {
 		t.Mode = mode
 	}

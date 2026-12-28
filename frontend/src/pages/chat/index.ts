@@ -1,5 +1,6 @@
 import { external, enabled, registerAgents } from './agents';
 import { createComposer, modelDrafts, imeComposing } from './composer';
+import { changes, expandCommand, mentions } from './shortcuts';
 import { chatHeader, chatItem, taskActions, taskListControls } from './history';
 import { messageView } from './messages';
 import { report, button, modal, pruneActions } from '../../components/dialog';
@@ -63,6 +64,7 @@ function threadStatus(t: any) {
     msgs = t.Messages || [],
     last = msgs[msgs.length - 1];
   const controls = external(t.AgentID) ? [] : [button(('上下文 ' + contextUsage(t.History)).trim(), () => showContext(t), 'quiet')];
+  if(session.project.Git) controls.push(button('工作区变更',()=>changes(t.Project),'quiet'));
   if (t.BuildSource) {
     const source: BuildSource = t.BuildSource;
     controls.push(button('来源构建', () => inspectBuild(source.URL)));
@@ -202,19 +204,34 @@ async function sendTask() {
   if (sending || (currentTask?.Status === '运行中' && !session.newChat)) return;
   const box = el<HTMLTextAreaElement>('goal');
   if (!box) return;
-  const goal = box.value.trim();
+  const original=box.value;
+  let goal = original.trim();
   if (!goal) {
     report('先描述要改什么');
     return;
   }
   if (el<HTMLInputElement>('chatAgent')?.disabled) return;
-  const chosen = selectedModel(), chosenAgent = selectedAgent();
-  const mode = external(chosenAgent) ? '' : el<HTMLInputElement>('chatMode')?.value || 'develop';
+  const chosenAgent = selectedAgent();
+  const command = expandCommand(goal);
+  if (command.key==='diff'||command.key==='compact') {
+    if(command.key==='diff') await changes(session.project.Path);
+    else if(currentTask&&!external(chosenAgent)&&currentTask.Status!=='运行中') await showContext(currentTask,true);
+    else throw '仅可压缩空闲的内置 Agent 会话';
+    box.value=''; box.dispatchEvent(new Event('input')); return;
+  }
+  if(!external(chosenAgent))goal=command.goal;
+  const files=external(chosenAgent)?[]:mentions(goal,session.project.Files||[]);
+  const chosen = selectedModel();
+  const mode = external(chosenAgent) ? '' : command.mode || el<HTMLInputElement>('chatMode')?.value || 'develop';
   const path = session.project.Path,
     id = session.activeChat,
     stamp = viewIdentity(),
     draftKey = path + '|' + (id || 'new'),
     incident = incidentDrafts.get(path) || '';
+  if(command.mode && !external(chosenAgent)) {
+    const input=el<HTMLInputElement>('chatMode');
+    if(input){input.value=mode;input.dispatchEvent(new Event('change'));el('chatMode_btn').textContent=mode==='read'?'只读':'计划';}
+  }
   const build = buildDrafts.get(path);
   sending = true;
   box.value = '';
@@ -223,13 +240,13 @@ async function sendTask() {
   try {
     // The mutation belongs to the captured project/session even if navigation occurs.
     const created = id
-      ? (await (mode ? backend().SendMode(id, goal, chosen, mode) : backend().SendWithModel(id, goal, chosen)), id)
+      ? (await (mode ? backend().SendMode(id, goal, chosen, mode, files) : backend().SendWithModel(id, goal, chosen)), id)
       : await backend().Create({
           AgentID: chosenAgent, Mode: mode,
           ModelID: chosen,
           Project: path,
           Goal: goal,
-          Files: [],
+          Files: files,
           Skill: '',
           IncludeChanges: false,
           IncidentID: incident,
@@ -260,9 +277,9 @@ async function sendTask() {
     el<HTMLTextAreaElement>('goal')?.focus();
   } catch (e) {
     if (!(e instanceof StaleViewError)) {
-      chatDrafts.set(draftKey, goal);
+      chatDrafts.set(draftKey, original);
       if (viewIdentity() === stamp) {
-        box.value = goal;
+        box.value = original;
         box.dispatchEvent(new Event('input'));
       }
     }

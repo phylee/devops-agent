@@ -1,5 +1,6 @@
 // Loaded only by VM tests. Use the production modules and their real event handlers.
 import '../src/app';
+import {expandCommand,mentions} from '../src/pages/chat/shortcuts';
 import { actions } from '../src/components/dialog';
 import { openPage, toggleProject } from '../src/state/projects';
 import { session } from '../src/state/view';
@@ -10,7 +11,7 @@ import { sendTask } from '../src/pages/chat';
 
 Object.assign(globalThis, {
   harness: {
-    actions,
+    actions,expandCommand,mentions,
     openPage,
     toggleProject,
     trackJenkins,

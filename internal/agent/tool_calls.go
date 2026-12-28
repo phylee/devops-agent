@@ -179,7 +179,7 @@ func actionFromToolCall(call llm.ChatToolCall) (agentAction, error) {
 
 // looksLikeDSML 识别 DeepSeek 原生的 DSML / XML 工具标记，避免把这类文本当成最终回复。
 func looksLikeDSML(s string) bool {
-	if strings.Contains(s, "DSML") {
+	if strings.Contains(s, "DSML") && strings.Contains(s, "<") && strings.Contains(s, "invoke") {
 		return true
 	}
 	lower := strings.ToLower(s)

@@ -52,6 +52,9 @@ func (a *App) DecideApproval(project, id, request string, allow bool) error {
 }
 func (a *App) ACPAgents() agent.ACPList   { return a.core.ACPAgents() }
 func (a *App) ACPInfo(id string) acp.Info { return a.core.ACPInfo(a.ctx, id) }
-func (a *App) SendMode(id, text, model, mode string) error {
-	return a.core.SendMode(id, text, model, mode)
+func (a *App) SendMode(id, text, model, mode string, files []string) error {
+	return a.core.SendMode(id, text, model, mode, files)
 }
+func (a *App) Handoff(p, id string) (string, error)          { return a.core.Handoff(p, id) }
+func (a *App) WorkspaceChanges(p string) ([]string, error)   { return a.core.WorkspaceChanges(p) }
+func (a *App) WorkspacePatch(p, path string) (string, error) { return a.core.WorkspacePatch(p, path) }

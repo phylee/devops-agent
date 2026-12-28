@@ -1,4 +1,6 @@
 import { external, agentName, agentOptions, defaultAgent, defaultModel, enabled } from './agents';
+import { bindShortcuts } from './shortcuts';
+import { api } from '../../api/client';
 import { newChat } from './history';
 import { report, button } from '../../components/dialog';
 
@@ -37,6 +39,7 @@ export function createComposer(sendTask: () => Promise<void>) {
     sendTask().catch(report);
   });
   const agents = new Map<string, string>();
+  const sources = new Map<string,string>();
   let lastRevision = '';
   const modes = new Map<string,string>();
   let mode = "develop";
@@ -94,10 +97,18 @@ export function createComposer(sendTask: () => Promise<void>) {
       : '';
     return (
       '<div class="composer"><div class="composerBox">' +
-      attachment +
+      '<div id="chatSuggestions" hidden></div>' + attachment +
+      (fresh && sources.has(path) ? '<div class="actions">' + button('带入上个会话摘要',async()=>{
+        const summary=await api().Handoff(path,sources.get(path));
+        const box=el<HTMLTextAreaElement>('goal');
+        box.value=[box.value,summary].filter(Boolean).join('\n\n');
+        box.dispatchEvent(new Event('input',{bubbles:true}));
+        sources.delete(path);
+        await render();
+      },'quiet')+'<small>可编辑，发送前请核对内容</small></div>':'') +
       (external(agent) ? '<div id="agentStatus" class="agentStatus"></div>' : '') +
       '<textarea id="goal" aria-label="对话输入" rows="2" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="' +
-      (running ? '等待本轮完成…' : fresh ? '描述任务或输入问题…' : '继续对话…') +
+      (running ? '等待本轮完成…' : fresh ? '描述任务，@ 引用文件，/ 查看命令…' : '继续对话…') +
       '"></textarea><div class="composerBar">' +
       runtime + model + (external(agent) ? '' : picker('chatMode', [['develop','开发'],['read','只读'],['plan','计划']],mode)) +
       '<span class="keyHint">Shift + Enter 换行</span>' +
@@ -110,6 +121,7 @@ export function createComposer(sendTask: () => Promise<void>) {
     if (!g) return;
     const draftKey = session.project.Path + '|' + (session.activeChat || 'new');
     g.value = chatDrafts.get(draftKey) || '';
+    bindShortcuts(g,!external(agent));
     let composing = false;
     const fit = () => {
       g.style.height = 'auto';
@@ -151,6 +163,7 @@ export function createComposer(sendTask: () => Promise<void>) {
       const agentInput = el<HTMLInputElement>('chatAgent');
       if (agentInput) agentInput.onchange = () => {
         if (!agentInput.value || (agentInput.value === agent && !current?.ArchivedAt)) return;
+        if(current) sources.set(path,current.ID);
         agents.set(path, agentInput.value);
         agentInput.disabled = true;
         return (current ? newChat() : render()).catch(report);
@@ -202,5 +215,5 @@ export function createComposer(sendTask: () => Promise<void>) {
       bindComposer();
     };
   }
-  return { prepareComposer, composer, agentPicker, selectedModel, selectedAgent, clearAgentDraft: (path: string) => agents.delete(path), updateModels: (next: string[]) => refreshModels(next) };
+  return { prepareComposer, composer, agentPicker, selectedModel, selectedAgent, clearAgentDraft: (path: string) => {agents.delete(path); sources.delete(path); modes.delete(path+"|new")}, updateModels: (next: string[]) => refreshModels(next) };
 }

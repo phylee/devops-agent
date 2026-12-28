@@ -34,6 +34,9 @@ test('Agent settings edit, diagnostics and defaults use the same workbench regis
   vm.runInNewContext(await bundleApp(),context);
   await new Promise(r=>setTimeout(r,0));
   const h=context.harness;
+  expect(h.expandCommand('/review changes').mode).toBe('read');
+  expect(h.expandCommand('/plan refactor').mode).toBe('plan');
+  expect(h.mentions('读 @src/a @src/a @"a b" @.env',['src/a','a b'])).toEqual(['src/a','a b']);
   async function click(id:string,label:string) {
     const match=[...node(id).innerHTML.matchAll(/data-act="(\d+)"[^>]*>([^<]+)<\/button>/g)].find(m=>m[2]===label);
     expect(match).toBeDefined();
@@ -69,4 +72,5 @@ test('Agent settings edit, diagnostics and defaults use the same workbench regis
   expect(h.state().activeChat).toBe('');
   expect(node('view').innerHTML).toContain('id="chatAgent" value="claude"');
   expect(config.Default).toBe('acp:test');
+  expect(node('view').innerHTML).toContain('带入上个会话摘要');
 });

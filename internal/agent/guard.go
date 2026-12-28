@@ -30,6 +30,11 @@ func validateMutation(name string, b []byte) error {
 	if json.Unmarshal(b, &fields) != nil {
 		return errors.New("无效的修改参数")
 	}
+	for k := range fields {
+		if k != strings.ToLower(k) {
+			return errors.New("修改参数名需使用小写")
+		}
+	}
 	key := "content"
 	if name == "edit" {
 		key = "replace"
@@ -42,25 +47,37 @@ func validateMutation(name string, b []byte) error {
 }
 func strictAction(content string) (agentAction, error) {
 	var raw map[string]json.RawMessage
-	var a agentAction
-	if json.Unmarshal([]byte(content), &raw) != nil || len(raw) != 1 || json.Unmarshal([]byte(content), &a) != nil {
+	if json.Unmarshal([]byte(content), &raw) != nil || len(raw) != 1 {
 		return agentAction{}, errors.New("必须返回单个 JSON 动作")
 	}
 	for k, v := range raw {
-		switch k {
-		case "devops", "trigger", "plan", "git_status", "git_log", "git_diff", "run_command":
-			return agentAction{Op: k, Args: v}, nil
+		if k == "reply" {
+			var reply string
+			err := json.Unmarshal(v, &reply)
+			return agentAction{Reply: reply}, err
 		}
-		if k != strings.ToLower(k) {
-			return agentAction{}, errors.New("无效动作名")
-		}
-		if k == "write" || k == "edit" {
-			if err := validateMutation(k, v); err != nil {
-				return agentAction{}, err
+		if len(v) > 0 && v[0] == '"' {
+			field := "path"
+			switch k {
+			case "skill":
+				field = "name"
+			case "search":
+				field = "query"
+			case "read", "list", "delete":
+			default:
+				return agentAction{}, errors.New("无效动作参数")
 			}
+			v, _ = json.Marshal(map[string]json.RawMessage{field: v})
 		}
+		if len(v) == 0 || v[0] != '{' {
+			return agentAction{}, errors.New("动作参数应为对象")
+		}
+		var call llm.ChatToolCall
+		call.Function.Name = k
+		call.Function.Arguments = llm.ToolCallArguments(v)
+		return actionFromToolCall(call)
 	}
-	return a, nil
+	return agentAction{}, errors.New("缺少动作")
 }
 
 type callGuard struct {
