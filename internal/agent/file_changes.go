@@ -2,6 +2,7 @@ package agent
 
 import (
 	"bytes"
+	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -162,7 +163,7 @@ func (e *Engine) changePaths(task string, turn int) ([]string, error) {
 }
 
 // turn is the absolute index of the assistant reply, including an unfinished reply.
-func (e *Engine) recordChange(t *Task, root *os.Root, path string, a agentAction) (string, error) {
+func (e *Engine) recordChange(ctx context.Context, t *Task, root *os.Root, path string, a agentAction) (string, error) {
 	before, err := readImage(root, path)
 	if err != nil {
 		return "", err
@@ -221,6 +222,9 @@ func (e *Engine) recordChange(t *Task, root *os.Root, path string, a agentAction
 	defer tx.Rollback()
 	if err = e.putChange(tx, t.ID, turn, path, change); err != nil {
 		return "", err
+	}
+	if ctx.Err() != nil {
+		return "", ctx.Err()
 	}
 	if err = replaceImage(root, path, before, after); err != nil {
 		return "", err

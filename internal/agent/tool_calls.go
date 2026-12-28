@@ -30,6 +30,11 @@ func actionFromToolCall(call llm.ChatToolCall) (agentAction, error) {
 		}
 		return nil
 	}
+	if name == "edit" || name == "write" {
+		if err := validateMutation(name, []byte(raw)); err != nil {
+			return agentAction{}, err
+		}
+	}
 	switch name {
 	case "read":
 		var in struct {
@@ -163,7 +168,6 @@ func toolsUnsupported(err error) bool {
 		return false
 	}
 	body := strings.ToLower(he.Body)
-	return strings.Contains(body, "tool") || strings.Contains(body, "function") ||
-		strings.Contains(body, "unsupported") || strings.Contains(body, "not support") ||
-		strings.Contains(body, "unknown")
+	return (strings.Contains(body, "tools") || strings.Contains(body, "tool_choice") || strings.Contains(body, "function calling")) && (strings.Contains(body, "unsupported") || strings.Contains(body, "not support") ||
+		strings.Contains(body, "unknown") || strings.Contains(body, "not allowed"))
 }

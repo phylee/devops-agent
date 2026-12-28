@@ -7,7 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -93,7 +95,49 @@ func (e *Service) ChatWithTools(ctx context.Context, s Settings, messages []Chat
 	if err != nil {
 		return chatResult{}, err
 	}
-	res, err := client.Do(req)
+	var res *http.Response
+	for attempt := 0; ; attempt++ {
+		if attempt > 0 {
+			req.Body, _ = req.GetBody()
+		}
+		res, err = client.Do(req)
+		if ctx.Err() != nil {
+			if res != nil {
+				res.Body.Close()
+			}
+			return chatResult{}, ctx.Err()
+		}
+		if attempt >= 2 {
+			break
+		}
+		delay := time.Second << attempt
+		if err != nil {
+			var ne net.Error
+			if !errors.As(err, &ne) || !ne.Timeout() {
+				break
+			}
+		} else {
+			switch res.StatusCode {
+			case 429, 502, 503, 504:
+			default:
+				goto done
+			}
+			if h := res.Header.Get("Retry-After"); h != "" {
+				n, x := strconv.Atoi(h)
+				if x != nil || n > 30 || n < 0 {
+					break
+				}
+				delay = time.Duration(n) * time.Second
+			}
+			res.Body.Close()
+		}
+		select {
+		case <-ctx.Done():
+			return chatResult{}, ctx.Err()
+		case <-time.After(delay):
+		}
+	}
+done:
 	if err != nil {
 		return chatResult{}, err
 	}
@@ -127,5 +171,16 @@ type ModelHTTPError struct {
 }
 
 func (e *ModelHTTPError) Error() string {
-	return fmt.Sprintf("模型返回 HTTP %d：%s", e.Status, textutil.CutText(credential.Redact(strings.TrimSpace(e.Body)), 500))
+	hint := "模型请求失败"
+	switch e.Status {
+	case 401, 403:
+		hint = "请检查模型认证与权限"
+	case 429:
+		hint = "模型请求限流"
+	case 404:
+		hint = "请检查模型名称和接口路径"
+	case 502, 503, 504:
+		hint = "模型服务暂不可用"
+	}
+	return hint + fmt.Sprintf("模型返回 HTTP %d：%s", e.Status, textutil.CutText(credential.Redact(strings.TrimSpace(e.Body)), 500))
 }

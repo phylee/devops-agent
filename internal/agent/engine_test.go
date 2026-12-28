@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -58,6 +59,11 @@ func newFake(t *testing.T, replies ...string) *fakeModel {
 	m.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
 		m.mu.Lock()
+		if strings.Contains(string(body), `"tools":[`) {
+			m.mu.Unlock()
+			http.Error(w, "tools not supported", 400)
+			return
+		}
 		m.bodies = append(m.bodies, string(body))
 		reply := `{"reply":"完成"}`
 		if len(m.replies) > 0 {

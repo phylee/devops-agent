@@ -79,7 +79,11 @@ func TestLiveStepsAppearWhileRunning(t *testing.T) {
 		n := calls
 		calls++
 		mu.Unlock()
-		reply := `{"read":"answer"}`
+		if n == 0 {
+			w.Write([]byte(`{"choices":[{"message":{"tool_calls":[{"function":{"name":"read","arguments":{"path":"answer"}}}]}}]}`))
+			return
+		}
+		reply := ""
 		if n > 0 {
 			select {
 			case <-release:

@@ -27,6 +27,9 @@ func changedFiles(changed map[string]bool) []string {
 // applyAction 执行一个动作，把结果整理成一段观察文本返回给模型。
 // 它同时负责记录界面上的执行步骤。
 func (e *Engine) applyAction(ctx context.Context, t *Task, root *os.Root, action agentAction, changed map[string]bool) string {
+	if ctx.Err() != nil {
+		return "任务已取消"
+	}
 	// Serialize only operations on the same file; model calls and other files remain concurrent.
 	var path string
 	mutation := false
@@ -53,6 +56,9 @@ func (e *Engine) applyAction(ctx context.Context, t *Task, root *os.Root, action
 		lockKey, lock := e.changeLock(t.Project, path)
 		lock.Lock()
 		defer lock.Unlock()
+		if ctx.Err() != nil {
+			return "任务已取消"
+		}
 		if mutation && t.ReadVersions[path] == "" {
 			if owner, ok := e.fileOwners.Load(lockKey); ok && owner != t.ID {
 				return "此文件已被其他会话修改，请先读取文件再修改"
@@ -149,7 +155,7 @@ func (e *Engine) applyAction(ctx context.Context, t *Task, root *os.Root, action
 		}
 	case action.Edit != nil:
 		rel := filepath.Clean(strings.TrimSpace(action.Edit.Path))
-		msg, err := e.recordChange(t, root, rel, action)
+		msg, err := e.recordChange(ctx, t, root, rel, action)
 		if err != nil {
 			observations += "\n编辑 " + rel + " 失败: " + credential.Redact(err.Error())
 			t.LiveSteps = append(t.LiveSteps, Step{Kind: "edit", Target: rel, Error: textutil.CutText(credential.Redact(err.Error()), 300)})
@@ -164,7 +170,7 @@ func (e *Engine) applyAction(ctx context.Context, t *Task, root *os.Root, action
 	case action.Write != nil:
 		rel := filepath.Clean(strings.TrimSpace(action.Write.Path))
 		n := len(action.Write.Content)
-		_, err := e.recordChange(t, root, rel, action)
+		_, err := e.recordChange(ctx, t, root, rel, action)
 		if err != nil {
 			observations += "\n写入 " + rel + " 失败: " + credential.Redact(err.Error())
 			t.LiveSteps = append(t.LiveSteps, Step{Kind: "write", Target: rel, Error: textutil.CutText(credential.Redact(err.Error()), 300)})
@@ -178,6 +184,8 @@ func (e *Engine) applyAction(ctx context.Context, t *Task, root *os.Root, action
 		}
 	case action.Search != "":
 		text, err := workspace.SearchLocal(ctx, t.Project, action.Search)
+		text = credential.Redact(text)
+		action.Search = credential.Redact(action.Search)
 		if err != nil {
 			observations += "\n搜索 " + action.Search + " 失败: " + credential.Redact(err.Error())
 			t.LiveSteps = append(t.LiveSteps, Step{Kind: "search", Target: action.Search, Error: textutil.CutText(credential.Redact(err.Error()), 300)})
@@ -217,7 +225,7 @@ func (e *Engine) applyAction(ctx context.Context, t *Task, root *os.Root, action
 		}
 	case action.Delete != "":
 		rel := filepath.Clean(strings.TrimSpace(action.Delete))
-		if _, err := e.recordChange(t, root, rel, action); err != nil {
+		if _, err := e.recordChange(ctx, t, root, rel, action); err != nil {
 			observations += "\n删除 " + rel + " 失败: " + credential.Redact(err.Error())
 			t.LiveSteps = append(t.LiveSteps, Step{Kind: "delete", Target: rel, Error: textutil.CutText(credential.Redact(err.Error()), 300)})
 			e.save(t, "删除文件失败 "+rel)

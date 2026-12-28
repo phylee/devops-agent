@@ -107,12 +107,20 @@ func (e *Engine) runTurn(ctx context.Context, t *Task) (string, []string, []Step
 	tools := agentTools()
 	messages := buildMessages(true)
 
-	for step := 0; step < budget; {
+	var guard callGuard
+	run := func(a agentAction) string {
+		if warning := guard.check(a); warning != "" {
+			t.LiveSteps = append(t.LiveSteps, Step{Kind: "blocked", Error: warning})
+			return warning
+		}
+		return e.applyAction(ctx, t, root, a, changed)
+	}
+	for step, round := 0, 0; step < budget && round < budget+5; round++ {
 		if err := ctx.Err(); err != nil {
 			return "", nil, nil, err
 		}
 		compactMessages(messages, 220000)
-		t.Attempts = step + 1
+		t.Attempts = round + 1
 		var activeTools []map[string]any
 		if withTools {
 			activeTools = tools
@@ -129,14 +137,24 @@ func (e *Engine) runTurn(ctx context.Context, t *Task) (string, []string, []Step
 			return "", nil, nil, err
 		}
 
+		if ctx.Err() != nil {
+			return "", nil, nil, ctx.Err()
+		}
 		if len(result.ToolCalls) > 0 {
+			if !withTools {
+				return "", nil, nil, errors.New("JSON 模式收到意外工具调用")
+			}
+			normalizeCalls(result.ToolCalls, round)
 			messages = append(messages, llm.ChatMessage{Role: "assistant", Content: result.Content, ToolCalls: result.ToolCalls})
 			for i := range result.ToolCalls {
-				call := result.ToolCalls[i]
-				if strings.TrimSpace(call.ID) == "" {
-					call.ID = fmt.Sprintf("call_%d_%d", step, i)
-					messages[len(messages)-1].ToolCalls[i].ID = call.ID
+				if ctx.Err() != nil {
+					return "", nil, nil, ctx.Err()
 				}
+				if step >= budget {
+					break
+				}
+				step++
+				call := result.ToolCalls[i]
 				action, convErr := actionFromToolCall(call)
 				if convErr != nil {
 					text := "工具调用失败: " + credential.Redact(convErr.Error())
@@ -145,13 +163,12 @@ func (e *Engine) runTurn(ctx context.Context, t *Task) (string, []string, []Step
 					messages = append(messages, llm.ChatMessage{Role: "tool", ToolCallID: call.ID, Content: text})
 					continue
 				}
-				out := e.applyAction(ctx, t, root, action, changed)
+				out := run(action)
 				if strings.TrimSpace(out) == "" {
 					out = "工具执行完成，没有额外输出。"
 				}
 				messages = append(messages, llm.ChatMessage{Role: "tool", ToolCallID: call.ID, Content: textutil.CutText(out, toolResultLimit)})
 			}
-			step++
 			continue
 		}
 
@@ -162,7 +179,6 @@ func (e *Engine) runTurn(ctx context.Context, t *Task) (string, []string, []Step
 			if invalid >= 2 {
 				return "", nil, nil, errors.New("模型没有返回内容")
 			}
-			step++
 			continue
 		}
 		if looksLikeDSML(content) {
@@ -180,32 +196,13 @@ func (e *Engine) runTurn(ctx context.Context, t *Task) (string, []string, []Step
 			if invalid >= 2 {
 				return "", nil, nil, fmt.Errorf("模型没有使用可识别的工具调用格式；原文片段：%s", textutil.CutText(credential.Redact(content), 500))
 			}
-			step++
 			continue
 		}
 
-		// 端点支持原生工具调用时，没有 tool_calls 的正常文本就是最终回复，
-		// 不再强迫模型输出 JSON。仍兼容模型主动返回的 JSON 动作。
 		if withTools {
-			if strings.HasPrefix(content, "{") {
-				if action, parseErr := parseAction(result.Content); parseErr == nil && actionSet(action) {
-					if strings.TrimSpace(action.Reply) != "" {
-						return strings.TrimSpace(action.Reply), changedFiles(changed), t.LiveSteps, nil
-					}
-					out := e.applyAction(ctx, t, root, action, changed)
-					messages = append(messages, llm.ChatMessage{Role: "assistant", Content: result.Content})
-					if strings.TrimSpace(out) == "" {
-						out = "动作已执行。"
-					}
-					messages = append(messages, llm.ChatMessage{Role: "user", Content: "## 工具结果\n" + textutil.CutText(out, toolResultLimit)})
-					step++
-					continue
-				}
-			}
 			return content, changedFiles(changed), t.LiveSteps, nil
 		}
-
-		action, parseErr := parseAction(result.Content)
+		action, parseErr := strictAction(content)
 		if parseErr != nil {
 			invalid++
 			messages = append(messages, llm.ChatMessage{Role: "assistant", Content: result.Content})
@@ -213,7 +210,6 @@ func (e *Engine) runTurn(ctx context.Context, t *Task) (string, []string, []Step
 			if invalid >= 2 {
 				return "", nil, nil, parseErr
 			}
-			step++
 			continue
 		}
 		if strings.TrimSpace(action.Reply) != "" {
@@ -226,10 +222,9 @@ func (e *Engine) runTurn(ctx context.Context, t *Task) (string, []string, []Step
 			if invalid >= 2 {
 				return "", nil, nil, errors.New("模型持续返回无法识别的动作")
 			}
-			step++
 			continue
 		}
-		out := e.applyAction(ctx, t, root, action, changed)
+		out := run(action)
 		messages = append(messages, llm.ChatMessage{Role: "assistant", Content: result.Content})
 		if strings.TrimSpace(out) == "" {
 			out = "动作已执行。"
@@ -238,6 +233,9 @@ func (e *Engine) runTurn(ctx context.Context, t *Task) (string, []string, []Step
 		step++
 	}
 
+	if ctx.Err() != nil {
+		return "", nil, nil, ctx.Err()
+	}
 	return fmt.Sprintf("本轮已达到 %d 次工具调用上限，先停在这里；可在设置中调高“每轮工具调用上限”，或回复“继续”再给一轮。", budget), changedFiles(changed), t.LiveSteps, nil
 }
 

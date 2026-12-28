@@ -210,6 +210,10 @@ func TestModelCallsProjectTool(t *testing.T) {
 	bodies := make(chan string, 8)
 	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		body, _ := io.ReadAll(r.Body)
+		if bytes.Contains(body, []byte(`"tools":[`)) {
+			http.Error(w, "tools not supported", 400)
+			return
+		}
 		bodies <- string(body)
 		var out map[string]any
 		if bytes.Contains(body, []byte("healthy")) {
