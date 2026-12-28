@@ -12,7 +12,7 @@ import (
 
 // actionSet 判断模型给出的 JSON 对象是否包含至少一个可执行动作。
 func actionSet(a agentAction) bool {
-	return strings.TrimSpace(a.Reply) != "" || a.Tree != nil || a.Edit != nil || a.List != "" ||
+	return a.Op != "" || strings.TrimSpace(a.Reply) != "" || a.Tree != nil || a.Edit != nil || a.List != "" ||
 		a.Read != "" || a.Search != "" || a.Write != nil || a.Delete != "" || a.Skill != "" || a.Tool != nil
 }
 
@@ -36,6 +36,11 @@ func actionFromToolCall(call llm.ChatToolCall) (agentAction, error) {
 		}
 	}
 	switch name {
+	case "run_command", "git_status", "git_log", "git_diff":
+		if !json.Valid([]byte(raw)) {
+			return agentAction{}, errors.New("参数无效")
+		}
+		return agentAction{Op: name, Args: json.RawMessage(raw)}, nil
 	case "read":
 		var in struct {
 			StartLine, EndLine int

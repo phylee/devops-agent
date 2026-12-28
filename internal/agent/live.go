@@ -15,6 +15,7 @@ type liveTurn struct {
 	mu       sync.Mutex
 	project  string
 	text     []byte
+	output   string
 	last     time.Time
 	pending  *ApprovalView
 	response chan bool
@@ -30,6 +31,9 @@ func (e *Engine) liveView(t *Task) {
 	defer l.mu.Unlock()
 	if t.Project == l.project {
 		t.LiveText = string(l.text)
+		if n := len(t.LiveSteps); n > 0 && l.output != "" && t.LiveSteps[n-1].Kind == "run_command" {
+			t.LiveSteps[n-1].Output = l.output
+		}
 		t.Approval = l.pending
 	}
 }

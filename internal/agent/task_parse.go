@@ -63,6 +63,8 @@ type treeRequest struct {
 }
 
 type agentAction struct {
+	Op                 string          `json:"-"`
+	Args               json.RawMessage `json:"-"`
 	StartLine, EndLine int
 	Query              *workspace.Query
 	Patch              []workspace.LocalEdit

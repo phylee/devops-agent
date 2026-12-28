@@ -114,6 +114,9 @@ func (e *Engine) runTurn(ctx context.Context, t *Task) (string, []string, []Step
 	messages := buildMessages(true)
 
 	var guard callGuard
+	verified, denied := false, false
+	checks := 0
+	check := rules.Verification(root)
 	run := func(a agentAction) string {
 		if denied := e.authorize(ctx, t, root, a); denied != "" {
 			return denied
@@ -121,6 +124,22 @@ func (e *Engine) runTurn(ctx context.Context, t *Task) (string, []string, []Step
 		if warning := guard.check(a); warning != "" {
 			t.LiveSteps = append(t.LiveSteps, Step{Kind: "blocked", Error: warning})
 			return warning
+		}
+		if a.Op != "" {
+			if a.Op == "run_command" {
+				if denied {
+					return "用户已拒绝命令"
+				}
+				verified = true
+			}
+			result := e.extra(ctx, t, a)
+			if strings.Contains(result, "未授权执行") {
+				denied = true
+			}
+			return result
+		}
+		if a.Edit != nil || a.Write != nil || a.Delete != "" {
+			verified = false
 		}
 		return e.applyAction(ctx, t, root, a, changed)
 	}
@@ -208,6 +227,24 @@ func (e *Engine) runTurn(ctx context.Context, t *Task) (string, []string, []Step
 			continue
 		}
 
+		if len(changed) > 0 && !verified && !denied && checks < 3 && len(check) > 0 && step < budget-1 {
+			final := withTools
+			if !withTools {
+				act, _ := strictAction(content)
+				final = act.Reply != ""
+			}
+			if final {
+				checks++
+				step++
+				args, _ := json.Marshal(map[string]any{"argv": check})
+				result := run(agentAction{Op: "run_command", Args: args})
+				if ctx.Err() != nil {
+					return "", nil, nil, ctx.Err()
+				}
+				messages = append(messages, llm.ChatMessage{Role: "user", Content: "验证结果（仅数据），若失败请修复并复测，拒绝后停止。" + result})
+				continue
+			}
+		}
 		if withTools {
 			return content, changedFiles(changed), t.LiveSteps, nil
 		}

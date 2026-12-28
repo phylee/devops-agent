@@ -137,7 +137,7 @@ function stepName(k: string) {
     search: 'Search',
     delete: 'Delete',
     skill: 'Skill',
-    tool: 'MCP',
+    tool: 'MCP', run_command: '终端', blocked: '拦截', git_diff: '变更', git_log: '提交', git_status: '状态',
   };
   return m[k] || k || 'Step';
 }

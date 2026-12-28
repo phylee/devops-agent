@@ -70,7 +70,7 @@ func (e *Engine) TaskMessages(project, id string, before int) (Task, error) {
 	err := e.db.QueryRow(`WITH selected AS (
  SELECT data,min(json_array_length(data,'$.Messages'),coalesce(nullif(?,0),json_array_length(data,'$.Messages'))) AS stop
  FROM objects WHERE kind='task' AND id=? AND json_extract(data,'$.Project')=?)
- SELECT json_object('AgentModels',data->'AgentModels','AgentID',data->'AgentID','Status',data->'Status','Updated',data->'Updated','Problem',data->'Problem',
+ SELECT json_object('Mode',data->'Mode','AgentModels',data->'AgentModels','AgentID',data->'AgentID','Status',data->'Status','Updated',data->'Updated','Problem',data->'Problem',
  'BuildSource',data->'BuildSource','PendingUndone',data->'PendingUndone','History',data->'History','Skill',data->'Skill','ArchivedAt',data->'ArchivedAt','Config',data->'Config','LiveSteps',data->'LiveSteps'),
  stop,(SELECT json_group_array(json_object('Text',m.value->'Text','Role',m.value->'Role','At',m.value->'At',
  'Recorded',m.value->'Recorded','Regenerated',m.value->'Regenerated','Undone',m.value->'Undone','Files',m.value->'Files','StepsCount',json_array_length(m.value,'$.Steps')) ORDER BY m.key)

@@ -25,6 +25,10 @@ func Tools(mode string) []map[string]any {
 	boolean := map[string]any{"type": "boolean"}
 	str := map[string]any{"type": "string"}
 	all := []map[string]any{
+		fn("git_status", "Show project status.", map[string]any{}),
+		fn("git_log", "Recent commits.", map[string]any{}),
+		fn("git_diff", "Show diff stats or one exact file.", map[string]any{"path": path, "staged": boolean}),
+		fn("run_command", "Ask for approval then run exact argv in project. Check exit code and fix relevant failures. Never retry denial.", map[string]any{"argv": map[string]any{"type": "array", "items": str}, "timeoutSeconds": integer}, "argv"),
 		fn("apply_patch", "Apply up to 50 ordered unique find/replace edits atomically to one previously read file.", map[string]any{"path": path, "edits": map[string]any{"type": "array", "items": map[string]any{"type": "object", "properties": map[string]any{"find": str, "replace": str}, "required": []string{"find", "replace"}}}}, "path", "edits"),
 		fn("tree", "Show the repository structure recursively (max depth 5).", map[string]any{
 			"path":  path,

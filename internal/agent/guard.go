@@ -47,6 +47,10 @@ func strictAction(content string) (agentAction, error) {
 		return agentAction{}, errors.New("必须返回单个 JSON 动作")
 	}
 	for k, v := range raw {
+		switch k {
+		case "git_status", "git_log", "git_diff", "run_command":
+			return agentAction{Op: k, Args: v}, nil
+		}
 		if k != strings.ToLower(k) {
 			return agentAction{}, errors.New("无效动作名")
 		}
