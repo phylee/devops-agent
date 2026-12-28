@@ -12,6 +12,9 @@ import (
 )
 
 func (e *Engine) Investigate(project, name string) (Incident, error) {
+	return e.investigate(context.Background(), project, name)
+}
+func (e *Engine) investigate(parent context.Context, project, name string) (Incident, error) {
 	p, err := e.Platform(project)
 	if err != nil {
 		return Incident{}, err
@@ -31,7 +34,7 @@ func (e *Engine) Investigate(project, name string) (Incident, error) {
 		}
 		conns[c.ID] = c
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	ctx, cancel := context.WithTimeout(parent, 2*time.Minute)
 	defer cancel()
 	return e.collectIncident(ctx, project, env, checks, conns, false, "")
 }

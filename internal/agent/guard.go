@@ -48,7 +48,7 @@ func strictAction(content string) (agentAction, error) {
 	}
 	for k, v := range raw {
 		switch k {
-		case "plan", "git_status", "git_log", "git_diff", "run_command":
+		case "devops", "trigger", "plan", "git_status", "git_log", "git_diff", "run_command":
 			return agentAction{Op: k, Args: v}, nil
 		}
 		if k != strings.ToLower(k) {
@@ -76,7 +76,7 @@ func (g *callGuard) check(a agentAction) string {
 		g.count = 0
 	}
 	g.count++
-	if g.count >= 3 || g.count > 1 && (a.Tool != nil || a.Write != nil || a.Delete != "" || a.Edit != nil) {
+	if g.count >= 3 || g.count > 1 && (a.Op == "trigger" || a.Tool != nil || a.Write != nil || a.Delete != "" || a.Edit != nil) {
 		return "重复操作已拦截，请使用已有结果或更换方案"
 	}
 	return ""

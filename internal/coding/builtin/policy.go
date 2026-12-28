@@ -5,9 +5,9 @@ func Valid(mode string) bool {
 }
 func Allowed(mode, name string) bool {
 	switch name {
-	case "read", "list", "tree", "search", "skill", "git_status", "git_diff", "git_log", "plan":
+	case "devops", "read", "list", "tree", "search", "skill", "git_status", "git_diff", "git_log", "plan":
 		return Valid(mode)
-	case "edit", "write", "delete", "apply_patch", "mcp_call", "run_command":
+	case "trigger", "edit", "write", "delete", "apply_patch", "mcp_call", "run_command":
 		return mode == "" || mode == "develop"
 	}
 	return false

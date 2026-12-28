@@ -36,7 +36,7 @@ func actionFromToolCall(call llm.ChatToolCall) (agentAction, error) {
 		}
 	}
 	switch name {
-	case "plan", "run_command", "git_status", "git_log", "git_diff":
+	case "devops", "trigger", "plan", "run_command", "git_status", "git_log", "git_diff":
 		if !json.Valid([]byte(raw)) {
 			return agentAction{}, errors.New("参数无效")
 		}

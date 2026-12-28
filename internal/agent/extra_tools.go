@@ -28,6 +28,8 @@ func (e *Engine) extra(ctx context.Context, t *Task, a agentAction) string {
 	var out string
 	var err error
 	switch a.Op {
+	case "devops", "trigger":
+		out, err = e.devops(ctx, t, a)
 	case "plan":
 		var p struct{ Items []string }
 		if json.Unmarshal(a.Args, &p) != nil || len(p.Items) == 0 || len(p.Items) > 16 {
