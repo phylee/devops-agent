@@ -38,6 +38,8 @@ export function createComposer(sendTask: () => Promise<void>) {
   });
   const agents = new Map<string, string>();
   let lastRevision = '';
+  const modes = new Map<string,string>();
+  let mode = "develop";
   let agent = 'builtin';
   const selectedAgent = () => agent;
   let chatModels: any[] = [],
@@ -97,7 +99,7 @@ export function createComposer(sendTask: () => Promise<void>) {
       '<textarea id="goal" aria-label="对话输入" rows="2" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="' +
       (running ? '等待本轮完成…' : fresh ? '描述任务或输入问题…' : '继续对话…') +
       '"></textarea><div class="composerBar">' +
-      runtime + model +
+      runtime + model + (external(agent) ? '' : picker('chatMode', [['develop','开发'],['read','只读'],['plan','计划']],mode)) +
       '<span class="keyHint">Shift + Enter 换行</span>' +
       button('发送', sendTask, 'primary send', 'sendBtn', 'send') +
       '</div></div></div>'
@@ -140,9 +142,12 @@ export function createComposer(sendTask: () => Promise<void>) {
     if (!current && !enabled(agent)) agent = defaultAgent();
     chatModels = models || [];
     const draftKey = path + '|' + (session.activeChat || 'new');
+    mode = modes.get(draftKey) || current?.Mode || "develop";
     const requested = modelDrafts.get(draftKey) || current?.Config?.ModelID || defaults.ModelID;
     chatModelID = chatModels.some((m) => m.ID === requested) ? requested : '';
     return () => {
+      const modeInput = el<HTMLInputElement>('chatMode');
+      if (modeInput) modeInput.onchange = () => modes.set(draftKey, modeInput.value);
       const agentInput = el<HTMLInputElement>('chatAgent');
       if (agentInput) agentInput.onchange = () => {
         if (!agentInput.value || (agentInput.value === agent && !current?.ArchivedAt)) return;

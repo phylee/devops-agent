@@ -72,7 +72,7 @@ The conversation history is the ongoing session, so build on earlier requests.
 Return exactly one raw JSON object per turn and no other text. Do not use Markdown code fences, prose, or trailing commentary. Supported actions:
 {"tree":{"path":".","depth":3}}         show the project structure recursively (max depth 5)
 {"list":"dir"}                          list one directory (path relative to the repo root)
-{"read":"path"}                          read a text file (max 128 KB)
+{"read":"path"}                          read a text file (max 512 KiB)
 {"search":"text"}                        find a literal string in tracked and untracked text files
 {"edit":{"path":"file","find":"old","replace":"new"}} replace one unique occurrence in a file
 {"edit":{"path":"file","line":-1,"replace":"..."}}  replace one line; line -1 means the last non-empty line

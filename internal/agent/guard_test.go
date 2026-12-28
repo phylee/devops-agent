@@ -17,3 +17,13 @@ func TestActionGuard(t *testing.T) {
 		}
 	}
 }
+func TestModesBlockMutations(t *testing.T) {
+	e := engine(t)
+	for _, mode := range []string{"plan", "read"} {
+		for _, a := range []agentAction{{Delete: "x"}, {Write: &localWrite{Path: "x"}}, {Tool: &toolRequest{}}} {
+			if e.authorize(t.Context(), &Task{Request: Request{Mode: mode}}, nil, a) == "" {
+				t.Fatal(mode)
+			}
+		}
+	}
+}

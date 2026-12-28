@@ -76,6 +76,7 @@ func TestConversationKeepsContext(t *testing.T) {
 	e := engine(t)
 	p := fixture(t)
 	model := newFake(t,
+		`{"read":"answer"}`,
 		`{"write":{"path":"answer","content":"correct\n"}}`,
 		`{"reply":"修复了 answer"}`,
 	)
@@ -147,6 +148,7 @@ func TestResumeConversationAfterRestart(t *testing.T) {
 		t.Fatalf("checkpoint: %+v %v", before, err)
 	}
 	model := newFake(t,
+		`{"read":"answer"}`,
 		`{"write":{"path":"answer","content":"recovered\n"}}`,
 		`{"reply":"恢复完成"}`,
 	)

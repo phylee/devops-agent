@@ -1,8 +1,8 @@
-package agent
+package builtin
 
-// agentTools 是暴露给模型的原生函数定义。名称与 JSON 动作里的键保持一致，
+// Tools 是暴露给模型的原生函数定义。名称与 JSON 动作里的键保持一致，
 // 这样两种协议可以共用同一套执行逻辑。
-func agentTools() []map[string]any {
+func Tools(mode string) []map[string]any {
 	fn := func(name, description string, properties map[string]any, required ...string) map[string]any {
 		if required == nil {
 			required = []string{}
@@ -21,15 +21,19 @@ func agentTools() []map[string]any {
 		}
 	}
 	path := map[string]any{"type": "string", "description": "Path relative to the repository root."}
-	return []map[string]any{
+	integer := map[string]any{"type": "integer"}
+	boolean := map[string]any{"type": "boolean"}
+	str := map[string]any{"type": "string"}
+	all := []map[string]any{
+		fn("apply_patch", "Apply up to 50 ordered unique find/replace edits atomically to one previously read file.", map[string]any{"path": path, "edits": map[string]any{"type": "array", "items": map[string]any{"type": "object", "properties": map[string]any{"find": str, "replace": str}, "required": []string{"find", "replace"}}}}, "path", "edits"),
 		fn("tree", "Show the repository structure recursively (max depth 5).", map[string]any{
 			"path":  path,
 			"depth": map[string]any{"type": "integer", "description": "Depth from 1 to 5; defaults to 2."},
 		}),
 		fn("list", "List one directory.", map[string]any{"path": path}),
-		fn("read", "Read a text file (max 128 KB).", map[string]any{"path": path}, "path"),
+		fn("read", "Read numbered lines, inclusive. Negative startLine reads from end.", map[string]any{"path": path, "startLine": integer, "endLine": integer}, "path"),
 		fn("search", "Find a literal string in tracked and untracked text files.", map[string]any{
-			"query": map[string]any{"type": "string", "description": "Literal text to search for."},
+			"path": path, "glob": str, "regex": boolean, "ignoreCase": boolean, "fileNames": boolean, "limit": integer, "offset": integer, "contextLines": integer, "query": map[string]any{"type": "string", "description": "Literal text to search for."},
 		}, "query"),
 		fn("edit", "Replace one unique occurrence, or one line, in a file. Read the file first.", map[string]any{
 			"path":    path,
@@ -51,4 +55,11 @@ func agentTools() []map[string]any {
 			"arguments": map[string]any{"type": "object", "description": "Tool arguments as a JSON object.", "additionalProperties": true},
 		}, "server", "tool"),
 	}
+	out := all[:0]
+	for _, d := range all {
+		if Allowed(mode, d["function"].(map[string]any)["name"].(string)) {
+			out = append(out, d)
+		}
+	}
+	return out
 }

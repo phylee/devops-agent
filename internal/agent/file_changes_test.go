@@ -200,7 +200,7 @@ func TestChangeSurvivesReopen(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	model := newFake(t, `{"write":{"path":"answer","content":"saved answer"}}`, `{"reply":"done"}`)
+	model := newFake(t, `{"read":"answer"}`, `{"write":{"path":"answer","content":"saved answer"}}`, `{"reply":"done"}`)
 	if err = e.SaveModelSettings(Settings{Endpoint: model.server.URL, Model: "fixture"}, "", false); err != nil {
 		e.Close()
 		t.Fatal(err)

@@ -52,3 +52,6 @@ func (a *App) DecideApproval(project, id, request string, allow bool) error {
 }
 func (a *App) ACPAgents() agent.ACPList   { return a.core.ACPAgents() }
 func (a *App) ACPInfo(id string) acp.Info { return a.core.ACPInfo(a.ctx, id) }
+func (a *App) SendMode(id, text, model, mode string) error {
+	return a.core.SendMode(id, text, model, mode)
+}

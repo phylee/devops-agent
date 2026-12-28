@@ -118,12 +118,12 @@ func ReadLocalSnapshot(root *os.Root, rel string) (string, string, error) {
 	if !info.Mode().IsRegular() {
 		return "", "", errors.New("只能读取普通文件")
 	}
-	b, err := io.ReadAll(io.LimitReader(f, 128001))
+	b, err := io.ReadAll(io.LimitReader(f, (512<<10)+1))
 	if err != nil {
 		return "", "", err
 	}
-	if len(b) > 128000 {
-		return "", "", errors.New("文件超过 128 KB，请分段读取或改用 list")
+	if len(b) > 512<<10 {
+		return "", "", errors.New("文件超过 512 KiB")
 	}
 	if bytes.ContainsRune(b, 0) {
 		return "", "", errors.New("二进制文件不能作为上下文")

@@ -209,6 +209,7 @@ async function sendTask() {
   }
   if (el<HTMLInputElement>('chatAgent')?.disabled) return;
   const chosen = selectedModel(), chosenAgent = selectedAgent();
+  const mode = external(chosenAgent) ? '' : el<HTMLInputElement>('chatMode')?.value || 'develop';
   const path = session.project.Path,
     id = session.activeChat,
     stamp = viewIdentity(),
@@ -222,9 +223,9 @@ async function sendTask() {
   try {
     // The mutation belongs to the captured project/session even if navigation occurs.
     const created = id
-      ? (await backend().SendWithModel(id, goal, chosen), id)
+      ? (await (mode ? backend().SendMode(id, goal, chosen, mode) : backend().SendWithModel(id, goal, chosen)), id)
       : await backend().Create({
-          AgentID: chosenAgent,
+          AgentID: chosenAgent, Mode: mode,
           ModelID: chosen,
           Project: path,
           Goal: goal,

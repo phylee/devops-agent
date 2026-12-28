@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"devops-agent/internal/coding"
+	rules "devops-agent/internal/coding/builtin"
 	"devops-agent/internal/credential"
 	"devops-agent/internal/identity"
 	"devops-agent/internal/textutil"
@@ -15,6 +16,7 @@ import (
 )
 
 type Request struct {
+	Mode                 string
 	AgentID              string `json:",omitempty"`
 	ModelID              string
 	Project, Goal, Skill string
@@ -109,6 +111,9 @@ func (e *Engine) Create(r Request) (string, error) {
 			return "", errors.New("文件路径无效")
 		}
 	}
+	if !rules.Valid(r.Mode) {
+		return "", errors.New("未知执行模式")
+	}
 	e.applyAgentDefaults(&r)
 	cfg, err := e.taskSettings(r.AgentID, r.ModelID)
 	if err != nil {
@@ -118,7 +123,7 @@ func (e *Engine) Create(r Request) (string, error) {
 		return "", errors.New("外部 Agent 暂不支持自动附加技能或排查证据")
 	}
 	k := identity.NewID()
-	t := Task{Request: Request{AgentID: coding.AgentID(r.AgentID), Project: r.Project, Skill: r.Skill, IncludeChanges: r.IncludeChanges, IncidentID: r.IncidentID},
+	t := Task{Request: Request{Mode: r.Mode, Files: r.Files, AgentID: coding.AgentID(r.AgentID), Project: r.Project, Skill: r.Skill, IncludeChanges: r.IncludeChanges, IncidentID: r.IncidentID},
 		ID: k, Base: p.Head, Status: "已创建", Config: cfg,
 		Messages: []Message{{Role: "user", Text: strings.TrimSpace(r.Goal), At: identity.Now()}}}
 	if r.BuildSource != nil {
@@ -188,6 +193,12 @@ func (e *Engine) Create(r Request) (string, error) {
 // Send 在已有会话中追加一条用户消息并立即开始处理，历史消息会一起发给模型。
 func (e *Engine) Send(k, text string) error { return e.SendWithModel(k, text, "") }
 func (e *Engine) SendWithModel(k, text, modelID string) error {
+	return e.SendMode(k, text, modelID, "")
+}
+func (e *Engine) SendMode(k, text, modelID, mode string) error {
+	if !rules.Valid(mode) {
+		return errors.New("未知模式")
+	}
 	text = strings.TrimSpace(text)
 	if text == "" {
 		return errors.New("请输入内容")
@@ -212,6 +223,9 @@ func (e *Engine) SendWithModel(k, text, modelID string) error {
 	}
 	if t.AgentID != coding.Builtin && e.lookupRuntime(t.AgentID) == nil {
 		return errors.New("Agent 已停用或未注册")
+	}
+	if mode != "" && t.AgentID == coding.Builtin {
+		t.Mode = mode
 	}
 	if modelID != "" {
 		if t.Config, err = e.taskSettings(t.AgentID, modelID); err != nil {

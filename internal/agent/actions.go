@@ -183,7 +183,13 @@ func (e *Engine) applyAction(ctx context.Context, t *Task, root *os.Root, action
 			e.save(t, "写入文件 "+rel)
 		}
 	case action.Search != "":
-		text, err := workspace.SearchLocal(ctx, t.Project, action.Search)
+		var text string
+		var err error
+		if action.Query != nil {
+			text, err = workspace.Search(ctx, t.Project, *action.Query)
+		} else {
+			text, err = workspace.SearchLocal(ctx, t.Project, action.Search)
+		}
 		text = credential.Redact(text)
 		action.Search = credential.Redact(action.Search)
 		if err != nil {
@@ -197,7 +203,7 @@ func (e *Engine) applyAction(ctx context.Context, t *Task, root *os.Root, action
 		}
 	case action.Read != "":
 		rel := filepath.Clean(strings.TrimSpace(action.Read))
-		text, version, err := workspace.ReadLocalSnapshot(root, rel)
+		text, version, err := workspace.ReadRange(root, rel, action.StartLine, action.EndLine)
 		if err != nil {
 			observations += "\n读取 " + rel + " 失败: " + credential.Redact(err.Error())
 			t.LiveSteps = append(t.LiveSteps, Step{Kind: "read", Target: rel, Error: textutil.CutText(credential.Redact(err.Error()), 300)})

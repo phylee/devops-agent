@@ -38,7 +38,8 @@ func actionFromToolCall(call llm.ChatToolCall) (agentAction, error) {
 	switch name {
 	case "read":
 		var in struct {
-			Path string `json:"path"`
+			StartLine, EndLine int
+			Path               string `json:"path"`
 		}
 		if err := decode(&in); err != nil {
 			return agentAction{}, err
@@ -46,7 +47,7 @@ func actionFromToolCall(call llm.ChatToolCall) (agentAction, error) {
 		if strings.TrimSpace(in.Path) == "" {
 			return agentAction{}, errors.New("read 缺少 path")
 		}
-		return agentAction{Read: in.Path}, nil
+		return agentAction{Read: in.Path, StartLine: in.StartLine, EndLine: in.EndLine}, nil
 	case "write":
 		var in struct {
 			Path    string `json:"path"`
@@ -71,6 +72,23 @@ func actionFromToolCall(call llm.ChatToolCall) (agentAction, error) {
 			return agentAction{}, errors.New("edit 需要 find 或 line")
 		}
 		return agentAction{Edit: &in}, nil
+	case "apply_patch":
+		var p struct {
+			Path  string
+			Edits []json.RawMessage
+		}
+		if decode(&p) != nil || p.Path == "" || len(p.Edits) == 0 || len(p.Edits) > 50 {
+			return agentAction{}, errors.New("补丁参数无效")
+		}
+		a := agentAction{Edit: &workspace.LocalEdit{Path: p.Path}}
+		for _, raw := range p.Edits {
+			var x workspace.LocalEdit
+			if validateMutation("edit", raw) != nil || json.Unmarshal(raw, &x) != nil || x.Find == "" || x.Line != 0 {
+				return agentAction{}, errors.New("补丁需要 find 和 replace")
+			}
+			a.Patch = append(a.Patch, x)
+		}
+		return a, nil
 	case "search":
 		var in struct {
 			Query string `json:"query"`
@@ -86,7 +104,12 @@ func actionFromToolCall(call llm.ChatToolCall) (agentAction, error) {
 		if strings.TrimSpace(q) == "" {
 			return agentAction{}, errors.New("search 缺少 query")
 		}
-		return agentAction{Search: q}, nil
+		var query workspace.Query
+		if err := decode(&query); err != nil {
+			return agentAction{}, err
+		}
+		query.Query = q
+		return agentAction{Search: q, Query: &query}, nil
 	case "tree":
 		var in struct {
 			Path  string `json:"path"`

@@ -54,6 +54,7 @@ func TestProjectTreeAndLastLineEdit(t *testing.T) {
 	}
 
 	model.push(
+		`{"read":"answer"}`,
 		`{"edit":{"path":"answer","line":-1,"replace":"final answer"}}`,
 		`{"reply":"已改写 answer 的最后一行。"}`,
 	)
@@ -85,6 +86,7 @@ func TestEditRejectsAmbiguousMatch(t *testing.T) {
 		t.Fatal(err)
 	}
 	model := newFake(t,
+		`{"read":"dup"}`,
 		`{"edit":{"path":"dup","find":"beta","replace":"gamma"}}`,
 		`{"reply":"无法唯一定位，未修改文件。"}`,
 	)

@@ -192,7 +192,18 @@ func (e *Engine) recordChange(ctx context.Context, t *Task, root *os.Root, path 
 				return "", os.ErrNotExist
 			}
 			var how string
-			text, how, err = workspace.EditedText(before.Data, a.Edit)
+			if len(a.Patch) > 0 {
+				text = string(before.Data)
+				for _, x := range a.Patch {
+					text, _, err = workspace.EditedText([]byte(text), &x)
+					if err != nil {
+						break
+					}
+				}
+				how = fmt.Sprintf("补丁 %d 处", len(a.Patch))
+			} else {
+				text, how, err = workspace.EditedText(before.Data, a.Edit)
+			}
 			if err != nil {
 				return "", err
 			}

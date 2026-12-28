@@ -63,16 +63,19 @@ type treeRequest struct {
 }
 
 type agentAction struct {
-	Reply  string               `json:"reply"`
-	Tree   *treeRequest         `json:"tree"`
-	Edit   *workspace.LocalEdit `json:"edit"`
-	List   string               `json:"list"`
-	Read   string               `json:"read"`
-	Search string               `json:"search"`
-	Write  *localWrite          `json:"write"`
-	Delete string               `json:"delete"`
-	Skill  string               `json:"skill"`
-	Tool   *toolRequest         `json:"tool"`
+	StartLine, EndLine int
+	Query              *workspace.Query
+	Patch              []workspace.LocalEdit
+	Reply              string               `json:"reply"`
+	Tree               *treeRequest         `json:"tree"`
+	Edit               *workspace.LocalEdit `json:"edit"`
+	List               string               `json:"list"`
+	Read               string               `json:"read"`
+	Search             string               `json:"search"`
+	Write              *localWrite          `json:"write"`
+	Delete             string               `json:"delete"`
+	Skill              string               `json:"skill"`
+	Tool               *toolRequest         `json:"tool"`
 }
 
 func parseAction(content string) (agentAction, error) {
