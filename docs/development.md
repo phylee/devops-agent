@@ -33,6 +33,12 @@
 - `DEVOPS_CODEX_TEST=1 go test -count=1 -v ./internal/coding/codex -run TestInstalledCodex` 检查本机账户和模型列表。
 - `DEVOPS_CODEX_TURN=1 go test -count=1 ./internal/coding/codex -run TestRealConversation` 使用当前账户在临时目录发送两轮测试消息，会消耗模型额度。
 
+### Agent 设置与诊断
+
+`internal/agent/agent_settings.go` 负责 Agent 注册、默认值、配置版本校验和私有文件写入。运行中的轮次保留已打开的实例。新建对话在创建时选用默认 Agent 和模型，恢复时按原任务记录执行。工作台只获取名称、启用状态和默认模型，编辑页单独读取程序路径与参数。
+
+`DEVOPS_DIAGNOSTICS=1 go test -v -count=1 ./internal/agent -run TestInstalledAgentDiagnostics` 调用设置页对应的三个预设连接检查，使用当前用户的安装路径与配置。测试不发起推理请求。
+
 ### ACP 适配器验证
 
 `internal/coding/acp/` 实现 ACP v1 JSON-RPC stdio。客户端仅接受单次审批，未声明客户端文件和终端能力。每轮使用独立进程，优先恢复原会话，加载时过滤历史重放。

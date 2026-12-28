@@ -101,3 +101,7 @@ func (r Runtime) resolve() (string, []string, error) {
 	}
 	return path, env, nil
 }
+
+// WithDir attaches the private installation directory to a stored agent definition.
+func (r Runtime) WithDir(dir string) Runtime { r.dir = dir; return r }
+func (r Runtime) Path() (string, error)      { path, _, err := r.resolve(); return path, err }

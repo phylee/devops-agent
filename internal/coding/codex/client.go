@@ -37,7 +37,13 @@ type client struct {
 	pending  []packet
 }
 
-func find() (string, error) {
+func (r Runtime) Path() (string, error) {
+	if r.Command != "" {
+		if !filepath.IsAbs(r.Command) {
+			return "", errors.New("Codex 需要绝对路径")
+		}
+		return exec.LookPath(r.Command)
+	}
 	home, _ := os.UserHomeDir()
 	for _, path := range []string{"codex", filepath.Join(home, ".local/bin/codex"), "/opt/homebrew/bin/codex", "/usr/local/bin/codex"} {
 		if p, err := exec.LookPath(path); err == nil && filepath.IsAbs(p) {
@@ -58,8 +64,8 @@ func environment(path string) []string {
 	env = append(env, "PATH="+filepath.Dir(path)+":"+os.Getenv("PATH")+":/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin")
 	return env
 }
-func connect(ctx context.Context) (*client, error) {
-	path, err := find()
+func (r Runtime) connect(ctx context.Context) (*client, error) {
+	path, err := r.Path()
 	if err != nil {
 		return nil, err
 	}
@@ -185,8 +191,8 @@ type Info struct {
 	Models                          []string
 }
 
-func Detect(ctx context.Context) (info Info) {
-	path, err := find()
+func (r Runtime) Detect(ctx context.Context) (info Info) {
+	path, err := r.Path()
 	if err != nil {
 		info.Problem = err.Error()
 		return
@@ -199,7 +205,7 @@ func Detect(ctx context.Context) (info Info) {
 	if b, err := version.Output(); err == nil {
 		info.Version = clean(string(b))
 	}
-	c, err := connect(ctx)
+	c, err := r.connect(ctx)
 	if err != nil {
 		info.Problem = err.Error()
 		return

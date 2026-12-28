@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"syscall"
 	"time"
@@ -321,4 +322,27 @@ func (s *session) Close() {
 		_ = s.call(ctx, "session/close", obj{"sessionId": s.id}, nil, nil)
 	}
 	s.client.Close()
+}
+
+// Probe opens an empty session only on explicit request. No prompt is sent.
+func (r Runtime) Probe(ctx context.Context) (Info, []string, error) {
+	info := r.Detect(ctx)
+	if info.Unavailable {
+		return info, nil, errors.New(info.Problem)
+	}
+	dir, err := os.MkdirTemp("", "devops-agent-probe-")
+	if err != nil {
+		return info, nil, err
+	}
+	defer os.RemoveAll(dir)
+	project, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return info, nil, err
+	}
+	s, err := r.Open(ctx, coding.Options{Project: project})
+	if err != nil {
+		return info, nil, err
+	}
+	defer s.Close()
+	return info, s.(*session).models, nil
 }

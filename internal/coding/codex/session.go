@@ -17,7 +17,7 @@ import (
 
 const ID = "codex"
 
-type Runtime struct{}
+type Runtime struct{ Command string }
 
 func (Runtime) Capabilities() coding.Capabilities {
 	return coding.Capabilities{Streaming: true, Resume: true, Models: true, Approvals: true, FileChanges: true}
@@ -28,8 +28,8 @@ type session struct {
 	thread, turn, model string
 }
 
-func (Runtime) Open(ctx context.Context, o coding.Options) (coding.Session, error) {
-	c, err := connect(ctx)
+func (runtime Runtime) Open(ctx context.Context, o coding.Options) (coding.Session, error) {
+	c, err := runtime.connect(ctx)
 	if err != nil {
 		return nil, err
 	}

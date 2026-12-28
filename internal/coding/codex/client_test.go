@@ -15,7 +15,7 @@ func TestInstalledCodex(t *testing.T) {
 	if os.Getenv("DEVOPS_CODEX_TEST") != "1" {
 		t.Skip("opt-in Codex integration")
 	}
-	info := Detect(context.Background())
+	info := (Runtime{}).Detect(context.Background())
 	t.Log(info.Version, info.Account, len(info.Models))
 	if info.Problem != "" {
 		t.Fatal(info.Problem)

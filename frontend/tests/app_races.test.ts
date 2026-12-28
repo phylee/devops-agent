@@ -56,7 +56,7 @@ test('actual page loaders, send and deployment preview discard old project work'
       { ID: 'm1', Name: 'one', Model: 'one' },
       { ID: 'm2', Model: 'two' },
     ],
-    ACPAgents: async () => ({ Agents: [{ ID:'claude', Name:'Claude Code' },{ ID:'deepseek', Name:'DeepSeek Harness' }] }),
+    ACPAgents: async () => ({ Agents: [{ID:'codex',Name:'Codex'}, { ID:'claude', Name:'Claude Code' },{ ID:'deepseek', Name:'DeepSeek Harness' }] }),
     ACPInfo: async (id: string) => ({ Version: id + ' ACP' }),
     CodexInfo: async () => ({ Models: ['test-codex'], Account: 'chatgpt', Version: 'test' }),
     Settings: async () => ({ ModelID: 'm1' }),

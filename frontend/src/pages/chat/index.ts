@@ -1,4 +1,4 @@
-import { external, registerAgents } from './agents';
+import { external, enabled, registerAgents } from './agents';
 import { createComposer, modelDrafts, imeComposing } from './composer';
 import { chatHeader, chatItem, taskActions, taskListControls } from './history';
 import { messageView } from './messages';
@@ -24,7 +24,7 @@ const { messageRows, threadMessages, loadOlder, liveTail, chatEmpty } = messageV
   refreshMsgs
 );
 let sending = false;
-const { prepareComposer, composer, selectedModel, selectedAgent, updateModels } = createComposer(sendTask);
+const { prepareComposer, composer, selectedModel, selectedAgent, updateModels, clearAgentDraft } = createComposer(sendTask);
 let pendingRefresh = false,
   pollTimer: any;
 function contextUsage(h: any) {
@@ -75,7 +75,7 @@ function threadStatus(t: any) {
         await refreshMsgs();
       })
     );
-  else if (!t.ArchivedAt && last?.Role === 'user')
+  else if (!t.ArchivedAt && enabled(t.AgentID) && last?.Role === 'user')
     controls.push(
       button('继续', async () => {
         await api().ResumeWithModel(t.ID, selectedModel());
@@ -119,7 +119,7 @@ async function tasksPage() {
     api().Settings(),
     api().ACPAgents(),
   ]);
-  registerAgents(registry.Agents || []);
+  registerAgents(registry.Agents || [], registry.Default);
   const tasks: any[] = result.Items;
 
   if (!session.newChat && !session.showChats && !session.activeChat && tasks.length)
@@ -129,7 +129,7 @@ async function tasksPage() {
       ? await api().TaskView(path, session.activeChat)
       : null;
   currentTask = current;
-  const bindComposer = prepareComposer(path, models, current, defaults);
+  const bindComposer = prepareComposer(path, models, current, defaults, registry.Revision);
   const view = el('view');
   if (!session.newChat && !session.showChats && current) {
     view.innerHTML =
@@ -140,7 +140,9 @@ async function tasksPage() {
       '</div><div id="runBar" class="runBar">' +
       threadStatus(current) +
       '</div>' +
-      (current.ArchivedAt ? '<p>恢复归档后可继续对话。</p>' : composer(current.Status === '运行中')) +
+      (current.ArchivedAt ? '<p>恢复归档后可继续对话。</p>'
+        : !enabled(current.AgentID) ? '<p class="agentNote">此 Agent 已停用或删除，会话仅供查看。</p>'
+        : composer(current.Status === '运行中')) +
       '</div>';
   } else if (!session.newChat && (session.showChats || tasks.length)) {
     session.showChats = true;
@@ -235,6 +237,7 @@ async function sendTask() {
     if (!id && buildDrafts.get(path) === build) {
       buildDrafts.delete(path);
       incidentDrafts.delete(path);
+      clearAgentDraft(path);
       modelDrafts.delete(draftKey);
       modelDrafts.delete(draftKey + '|' + chosenAgent);
     }

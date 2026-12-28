@@ -46,7 +46,7 @@ func (a *App) SendWithModel(k, text, modelID string) error {
 }
 func (a *App) ResumeWithModel(k, modelID string) error { return a.core.ResumeWithModel(k, modelID) }
 
-func (a *App) CodexInfo() codex.Info { return codex.Detect(a.ctx) }
+func (a *App) CodexInfo() codex.Info { return a.core.CodexInfo(a.ctx) }
 func (a *App) DecideApproval(project, id, request string, allow bool) error {
 	return a.core.DecideApproval(project, id, request, allow)
 }

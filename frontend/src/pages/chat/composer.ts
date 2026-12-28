@@ -1,4 +1,4 @@
-import { external, agentName, agentOptions } from './agents';
+import { external, agentName, agentOptions, defaultAgent, defaultModel, enabled } from './agents';
 import { report, button } from '../../components/dialog';
 
 import { backend } from '../../api/client';
@@ -35,7 +35,8 @@ export function createComposer(sendTask: () => Promise<void>) {
     ev.preventDefault();
     sendTask().catch(report);
   });
-  const agents = new Map<string,string>();
+  const agents = new Map<string, string>();
+  let lastRevision = '';
   let agent = 'builtin';
   const selectedAgent = () => agent;
   let chatModels: any[] = [],
@@ -121,8 +122,14 @@ export function createComposer(sendTask: () => Promise<void>) {
   }
 
   let refreshModels: (models: string[]) => void = () => {};
-  function prepareComposer(path: string, models: any[], current: any, defaults: any) {
-    agent = current ? current.AgentID || 'builtin' : incidentDrafts.get(path) ? 'builtin' : agents.get(path) || 'builtin';
+  function prepareComposer(path: string, models: any[], current: any, defaults: any, revision = '') {
+    if (revision !== lastRevision) {
+      agents.clear();
+      for (const k of modelDrafts.keys()) if (k.includes('|new|')) modelDrafts.delete(k);
+      lastRevision = revision;
+    }
+    agent = current ? current.AgentID || 'builtin' : incidentDrafts.get(path) ? 'builtin' : agents.get(path) || defaultAgent();
+    if (!current && !enabled(agent)) agent = defaultAgent();
     chatModels = models || [];
     const draftKey = path + '|' + (session.activeChat || 'new');
     const requested = modelDrafts.get(draftKey) || current?.Config?.ModelID || defaults.ModelID;
@@ -136,18 +143,18 @@ export function createComposer(sendTask: () => Promise<void>) {
       };
       refreshModels = () => {};
       const slot = el('agentOptions');
-      if (external(agent) && slot) {
+      if (external(agent) && enabled(agent) && slot) {
         const modelKey = draftKey + '|' + agent;
         const status = el('agentStatus');
         let models: string[] = current?.AgentModels || [];
         let connected = false;
         const update = (names: string[], disabled = false) => {
           if (el('agentOptions') !== slot) return;
-          const saved = modelDrafts.get(modelKey) ?? current?.Config?.ModelID ?? '';
+          const saved = modelDrafts.get(modelKey) ?? (current ? current.Config?.ModelID || '' : defaultModel(agent));
           const available = [...new Set(names)];
           if (saved && !available.includes(saved)) available.unshift(saved);
           const options = available.map(n => [n, n]);
-          if (!current?.Config?.ModelID) options.unshift(['', '默认模型']);
+          if (!saved || !(current?.Config?.ModelID || defaultModel(agent))) options.unshift(['', '默认模型']);
           slot.innerHTML = picker('agentModel', options, saved);
           hydratePickers(slot);
           const input = el<HTMLInputElement>('agentModel');
@@ -181,5 +188,5 @@ export function createComposer(sendTask: () => Promise<void>) {
       bindComposer();
     };
   }
-  return { prepareComposer, composer, selectedModel, selectedAgent, updateModels: (next: string[]) => refreshModels(next) };
+  return { prepareComposer, composer, selectedModel, selectedAgent, clearAgentDraft: (path: string) => agents.delete(path), updateModels: (next: string[]) => refreshModels(next) };
 }

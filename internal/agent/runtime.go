@@ -6,7 +6,6 @@ import (
 	"fmt"
 
 	"devops-agent/internal/coding"
-	"devops-agent/internal/coding/acp"
 )
 
 type builtin struct {
@@ -29,7 +28,7 @@ func (e *Engine) runtime(t *Task) (coding.Runtime, error) {
 	if id == coding.Builtin {
 		return builtin{e, t}, nil
 	}
-	if r := e.runtimes[id]; r != nil {
+	if r := e.lookupRuntime(id); r != nil {
 		return r, nil
 	}
 	return nil, fmt.Errorf("未知 Coding Agent: %s", id)
@@ -37,8 +36,8 @@ func (e *Engine) runtime(t *Task) (coding.Runtime, error) {
 
 func (e *Engine) taskSettings(agent, model string) (Settings, error) {
 	if coding.AgentID(agent) != coding.Builtin {
-		if e.runtimes[agent] == nil {
-			return Settings{}, errors.New("不支持的 Coding Agent")
+		if e.lookupRuntime(agent) == nil {
+			return Settings{}, errors.New("Agent 已停用或未注册，请检查设置")
 		}
 		return Settings{ModelID: model, Model: model}, nil
 	}
@@ -79,19 +78,4 @@ func (e *Engine) dispatch(ctx context.Context, t *Task) (coding.Result, error) {
 		}
 		return nil
 	}})
-}
-
-type AgentChoice struct{ ID, Name string }
-type ACPList struct {
-	Agents  []AgentChoice
-	Problem string
-}
-
-func (e *Engine) ACPAgents() ACPList { return ACPList{e.acpAgents, e.acpProblem} }
-func (e *Engine) ACPInfo(ctx context.Context, id string) acp.Info {
-	r, ok := e.runtimes[id].(acp.Runtime)
-	if !ok {
-		return acp.Info{Problem: "未注册的 ACP Agent"}
-	}
-	return r.Detect(ctx)
 }

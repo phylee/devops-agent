@@ -109,6 +109,7 @@ func (e *Engine) Create(r Request) (string, error) {
 			return "", errors.New("文件路径无效")
 		}
 	}
+	e.applyAgentDefaults(&r)
 	cfg, err := e.taskSettings(r.AgentID, r.ModelID)
 	if err != nil {
 		return "", err
@@ -208,6 +209,9 @@ func (e *Engine) SendWithModel(k, text, modelID string) error {
 	}
 	if n := len(t.Messages); n > 0 && t.Messages[n-1].Role == "user" {
 		return errors.New("上一条消息尚未回复，请先点“继续”")
+	}
+	if t.AgentID != coding.Builtin && e.lookupRuntime(t.AgentID) == nil {
+		return errors.New("Agent 已停用或未注册")
 	}
 	if modelID != "" {
 		if t.Config, err = e.taskSettings(t.AgentID, modelID); err != nil {

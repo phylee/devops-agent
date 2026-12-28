@@ -1,0 +1,37 @@
+.settingsTabs {
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 20px;
+  gap: 4px;
+}
+.settingsTabs button {
+  border-radius: 0;
+  background: transparent;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  color: var(--muted);
+  padding: 10px 14px;
+}
+.settingsTabs button.active {
+  color: var(--accent);
+  border-bottom-color: var(--accent);
+}
+.codingRow, .codingName {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.codingRow { justify-content: space-between; gap: 16px; }
+.codingMeta { display: grid; gap: 6px; min-width: 0; flex: 1 1 240px; }
+.codingMeta b, .agentProbe, .agentModels button { overflow-wrap: anywhere; }
+.codingMeta code {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12px;
+  color: var(--muted);
+}
+.agentProbe:not(:empty), .agentModels:not(:empty) { margin: 12px 0; }
+.agentModels { max-height: 170px; overflow: auto; }
+.agentNote, .agentProbe { font-size: 12px; line-height: 1.65; }
+.agentNote { color: var(--muted); }
