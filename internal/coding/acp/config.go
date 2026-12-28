@@ -2,13 +2,10 @@
 package acp
 
 import (
-	"encoding/json"
-	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -23,38 +20,6 @@ type Runtime struct {
 
 func (r Runtime) Capabilities() coding.Capabilities {
 	return coding.Capabilities{Streaming: true, Resume: true, Approvals: true, FileChanges: true, Models: true}
-}
-
-var validID = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,39}$`)
-
-// Load reads only the user's private configuration. Project files cannot register executables.
-func Load(dir string) ([]Runtime, error) {
-	out := []Runtime{
-		{ID: "claude", Name: "Claude Code", Command: "claude-agent-acp", dir: dir},
-		{ID: "deepseek", Name: "DeepSeek Harness", Command: "dsh", Args: []string{"--profile", "acp"}, dir: dir},
-	}
-	data, err := os.ReadFile(filepath.Join(dir, "config", "acp.json"))
-	if errors.Is(err, os.ErrNotExist) {
-		return out, nil
-	}
-	if err != nil {
-		return out, err
-	}
-	var custom []Runtime
-	if err = json.Unmarshal(data, &custom); err != nil {
-		return out, err
-	}
-	seen := map[string]bool{}
-	for i, r := range custom {
-		if !validID.MatchString(r.ID) || seen[r.ID] || strings.TrimSpace(r.Name) == "" || !filepath.IsAbs(r.Command) {
-			return out[:2], fmt.Errorf("acp.json 第 %d 项需要唯一的小写 ID、名称及可执行文件绝对路径", i+1)
-		}
-		seen[r.ID] = true
-		r.ID = "acp:" + r.ID
-		r.dir = dir
-		out = append(out, r)
-	}
-	return out, nil
 }
 
 func (r Runtime) resolve() (string, []string, error) {

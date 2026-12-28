@@ -19,11 +19,11 @@ test('Agent settings edit, diagnostics and defaults use the same workbench regis
   const config = {Agents:agents,Default:'builtin',Revision:'1'};
   const app = {
     Models:async()=>[], Settings:async()=>({}), ModelProviders:async()=>[],
-    Project:async()=>({Path:'A'}), TaskSummaries:async()=>({Items:[]}),
+    Project:async()=>({Path:'A'}), TaskSummaries:async()=>({Items:[] as {ID:string}[]}),
     AgentSettings:async()=>({Config:config,Paths:{}}), ACPAgents:async()=>config,
     ACPInfo:async()=>({Version:'demo'}),
     TestAgent:async(a:any)=>({Models:['demo-1'],Version:a.Name}),
-    SaveAgent:async(rev:string,a:any)=>{expect(rev).toBe('1');agents.push({...a,ID:'acp:test'});},
+    SaveAgent:async(rev:string,a:any)=>{expect(rev).toBe('1');if(a.ID) Object.assign(agents[0],a); else agents.push({...a,ID:'acp:test'});},
     SetDefaultAgent:async(_rev:string,id:string)=>{config.Default=id;},
   };
   const context:any = {
@@ -55,4 +55,18 @@ test('Agent settings edit, diagnostics and defaults use the same workbench regis
   expect(node('view').innerHTML).toContain('id="chatAgent" value="acp:test"');
   expect(node('view').innerHTML).not.toContain('Claude Code');
   expect(node('agentOptions').innerHTML).toContain('value="demo-1"');
+
+  await h.openPage(0,'settings');
+  await click('view','启用');
+  expect(agents[0].Disabled).toBe(false);
+  app.TaskSummaries = async()=>({Items:[{ID:'prior'}]});
+  Object.assign(app,{TaskView: async()=>({ID:'prior', Project:'A', AgentID:'builtin', Status:'完成', Messages:[], Config:{}})});
+  await h.openPage(0,'tasks');
+  expect(h.state().activeChat).toBe('prior');
+  expect(node('view').innerHTML).toContain('Claude Code · 新对话');
+  node('chatAgent').value='claude';
+  await node('chatAgent').onchange();
+  expect(h.state().activeChat).toBe('');
+  expect(node('view').innerHTML).toContain('id="chatAgent" value="claude"');
+  expect(config.Default).toBe('acp:test');
 });

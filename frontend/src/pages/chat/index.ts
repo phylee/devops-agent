@@ -24,7 +24,7 @@ const { messageRows, threadMessages, loadOlder, liveTail, chatEmpty } = messageV
   refreshMsgs
 );
 let sending = false;
-const { prepareComposer, composer, selectedModel, selectedAgent, updateModels, clearAgentDraft } = createComposer(sendTask);
+const { prepareComposer, composer, agentPicker, selectedModel, selectedAgent, updateModels, clearAgentDraft } = createComposer(sendTask);
 let pendingRefresh = false,
   pollTimer: any;
 function contextUsage(h: any) {
@@ -140,8 +140,9 @@ async function tasksPage() {
       '</div><div id="runBar" class="runBar">' +
       threadStatus(current) +
       '</div>' +
-      (current.ArchivedAt ? '<p>恢复归档后可继续对话。</p>'
-        : !enabled(current.AgentID) ? '<p class="agentNote">此 Agent 已停用或删除，会话仅供查看。</p>'
+      (current.ArchivedAt || !enabled(current.AgentID)
+        ? '<div class="composerBar">' + agentPicker(false, true) + '<p class="agentNote">' +
+          (current.ArchivedAt ? '恢复归档后可继续对话。' : '此 Agent 已停用或删除，会话仅供查看。') + '</p></div>'
         : composer(current.Status === '运行中')) +
       '</div>';
   } else if (!session.newChat && (session.showChats || tasks.length)) {

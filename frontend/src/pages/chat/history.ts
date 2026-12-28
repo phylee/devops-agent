@@ -8,23 +8,19 @@ import { statusClass, statusLabel, firstUser, firstLine, when } from './render';
 
 import { render } from '../../state/navigation';
 
+export function newChat() {
+  session.newChat = true;
+  session.activeChat = '';
+  session.showChats = false;
+  session.archivedChats = false;
+  session.taskOffset = 0;
+  return render();
+}
+
 function chatHeader() {
   return header(
     '任务工作台',
-    button(
-      '新对话',
-      () => {
-        session.newChat = true;
-        session.activeChat = '';
-        session.showChats = false;
-        session.archivedChats = false;
-        session.taskOffset = 0;
-        return render();
-      },
-      'primary',
-      '',
-      'plus'
-    ) +
+    button('新对话', newChat, 'primary', '', 'plus') +
       button(
         '会话历史',
         () => {

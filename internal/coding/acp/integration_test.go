@@ -19,11 +19,11 @@ func TestInstalledAgents(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	agents, err := Load(filepath.Join(root, "DevOps Agent"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, r := range agents[:2] {
+	dir := filepath.Join(root, "DevOps Agent")
+	for _, r := range []Runtime{
+		{ID: "claude", Command: "claude-agent-acp", dir: dir},
+		{ID: "deepseek", Command: "dsh", Args: []string{"--profile", "acp"}, dir: dir},
+	} {
 		t.Run(r.ID, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
 			defer cancel()

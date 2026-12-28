@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -101,27 +100,6 @@ func TestACPConversation(t *testing.T) {
 		})
 	}
 }
-func TestCustomConfig(t *testing.T) {
-	dir := t.TempDir()
-	if err := os.Mkdir(filepath.Join(dir, "config"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	path := filepath.Join(dir, "config/acp.json")
-	for _, command := range []string{"./local", "/opt/my agent"} {
-		if err := os.WriteFile(path, []byte(fmt.Sprintf(`[{"id":"demo","name":"Demo","command":%q,"args":["--acp"]}]`, command)), 0600); err != nil {
-			t.Fatal(err)
-		}
-		list, err := Load(dir)
-		if filepath.IsAbs(command) {
-			if err != nil || len(list) != 3 || list[2].ID != "acp:demo" {
-				t.Fatal(list, err)
-			}
-		} else if err == nil || len(list) != 2 {
-			t.Fatal(list, err)
-		}
-	}
-}
-
 func TestCancelAndRejectPersistentPermission(t *testing.T) {
 	r, w, err := os.Pipe()
 	if err != nil {

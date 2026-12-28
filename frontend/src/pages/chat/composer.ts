@@ -1,4 +1,5 @@
 import { external, agentName, agentOptions, defaultAgent, defaultModel, enabled } from './agents';
+import { newChat } from './history';
 import { report, button } from '../../components/dialog';
 
 import { backend } from '../../api/client';
@@ -62,10 +63,17 @@ export function createComposer(sendTask: () => Promise<void>) {
       return [m.ID, label + (n > 1 ? ' (' + n + ')' : '')];
     });
   }
+  function agentPicker(fresh = false, readOnly = false) {
+    const options = agentOptions().map(([id, name]) => [
+      id, !fresh && !readOnly && id !== agent ? name + ' · 新对话' : name,
+    ]);
+    if (incidentDrafts.get(session.project.Path))
+      return '<span class="pill">' + agentName(agent) + (fresh ? ' · 排查证据仅支持内置 Agent' : '') + '</span>';
+    if (readOnly) options.unshift(['', '选择 Agent 新建对话']);
+    return picker('chatAgent', options, readOnly ? '' : agent);
+  }
   function composer(running = false, fresh = false) {
-    const runtime = fresh && !incidentDrafts.get(session.project.Path)
-      ? picker('chatAgent', agentOptions(), agent)
-      : '<span class="pill">' + agentName(agent) + '</span>';
+    const runtime = agentPicker(fresh);
     const model = external(agent)
       ? '<div id="agentOptions"><small>正在检测 Agent…</small></div>'
       : chatModels.length
@@ -137,9 +145,10 @@ export function createComposer(sendTask: () => Promise<void>) {
     return () => {
       const agentInput = el<HTMLInputElement>('chatAgent');
       if (agentInput) agentInput.onchange = () => {
-        agents.set(path,agentInput.value);
+        if (!agentInput.value || (agentInput.value === agent && !current?.ArchivedAt)) return;
+        agents.set(path, agentInput.value);
         agentInput.disabled = true;
-        render().catch(report);
+        return (current ? newChat() : render()).catch(report);
       };
       refreshModels = () => {};
       const slot = el('agentOptions');
@@ -188,5 +197,5 @@ export function createComposer(sendTask: () => Promise<void>) {
       bindComposer();
     };
   }
-  return { prepareComposer, composer, selectedModel, selectedAgent, clearAgentDraft: (path: string) => agents.delete(path), updateModels: (next: string[]) => refreshModels(next) };
+  return { prepareComposer, composer, agentPicker, selectedModel, selectedAgent, clearAgentDraft: (path: string) => agents.delete(path), updateModels: (next: string[]) => refreshModels(next) };
 }

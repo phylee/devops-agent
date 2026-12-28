@@ -12,13 +12,6 @@ import (
 
 func TestAgentSettingsLifecycle(t *testing.T) {
 	dir := t.TempDir()
-	legacy := filepath.Join(dir, "config/acp.json")
-	if err := os.MkdirAll(filepath.Dir(legacy), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(legacy, []byte(`[{"id":"prior","name":"Prior","command":"/bin/echo","args":["--acp"]}]`), 0600); err != nil {
-		t.Fatal(err)
-	}
 	e, err := Open(dir, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -29,7 +22,7 @@ func TestAgentSettingsLifecycle(t *testing.T) {
 		}
 	}()
 	cfg := e.AgentSettings().Config
-	if len(cfg.Agents) != 4 || cfg.Agents[3].ID != "acp:prior" {
+	if len(cfg.Agents) != 3 {
 		t.Fatal(cfg)
 	}
 	if e.SaveAgent(cfg.Revision, AgentDefinition{Name: "invalid", Command: "./tool"}) == nil {
@@ -39,7 +32,7 @@ func TestAgentSettingsLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	next := e.AgentSettings().Config
-	a := next.Agents[4]
+	a := next.Agents[3]
 	if e.SetDefaultAgent(cfg.Revision, a.ID) == nil {
 		t.Fatal("stale settings accepted")
 	}
@@ -52,7 +45,7 @@ func TestAgentSettingsLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	next = e.AgentSettings().Config
-	if next.Default != a.ID || !slices.Equal(next.Agents[4].Args, a.Args) {
+	if next.Default != a.ID || !slices.Equal(next.Agents[3].Args, a.Args) {
 		t.Fatal(next)
 	}
 	req := Request{}
@@ -76,7 +69,7 @@ func TestAgentSettingsLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	next = e.AgentSettings().Config
-	if e.lookupRuntime(a.ID) != nil || next.Default != coding.Builtin || next.Agents[4].Name != "renamed" {
+	if e.lookupRuntime(a.ID) != nil || next.Default != coding.Builtin || next.Agents[3].Name != "renamed" {
 		t.Fatal(next)
 	}
 	if e.SetDefaultAgent(next.Revision, a.ID) == nil || e.DeleteAgent(next.Revision, "codex") == nil {
@@ -89,7 +82,7 @@ func TestAgentSettingsLifecycle(t *testing.T) {
 	if err != nil || stat.Mode().Perm() != 0600 {
 		t.Fatal(stat, err)
 	}
-	if len(e.AgentSettings().Config.Agents) != 4 {
+	if len(e.AgentSettings().Config.Agents) != 3 {
 		t.Fatal("wrong list after delete")
 	}
 }

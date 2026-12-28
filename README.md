@@ -12,13 +12,13 @@ Go + Wails 桌面客户端。打开本地项目目录后，可以与 Agent 连�
 
 ### 设置 → Coding Agents
 
-- **默认 Agent** 影响新对话。已有会话继续使用创建时的 Agent，关联排查证据的对话使用内置 Agent。内置 Agent 始终可用，默认模型在「设置 → 模型」中管理。
+- **默认 Agent** 影响新对话。在工作台输入框左下角可以选择已启用的 Agent。在已有会话中选择其他 Agent 会打开新对话，原会话和草稿保留。关联排查证据的对话使用内置 Agent。内置 Agent 始终可用，默认模型在「设置 → 模型」中管理。
 - **重新检测** 只检查可执行文件路径。预设程序可指定绝对路径，留空恢复自动检测。Claude Code 需要选择 `claude-agent-acp` 适配器。
 - **配置 → 测试连接并获取模型** 会启动本地程序。Codex 检查账户和模型列表，ACP 在临时目录创建空会话，不发送提示词。点击返回的模型 ID 再保存，即可设置该 Agent 的默认模型。留空时使用 Agent 自身配置。
 - **添加 ACP Agent** 要求填写名称和可信程序的绝对路径。启动参数每行一个，带空格的值不需要额外引号。不要在参数中写密钥。程序会以当前用户身份执行。
 - **停用** 后已有对话只读，重新启用即可继续。删除自定义 Agent 只移除注册信息，保留历史和程序文件。再次添加会生成新的 ID，不能接管旧对话。停用或删除默认 Agent 时自动回到内置 Agent，运行中的任务不会被取消。
 
-首次保存后，设置保存在 `~/Library/Application Support/DevOps Agent/config/agents.json`，权限为 `0600`。保存即时生效。若没有该文件，会读取旧版 `config/acp.json` 中的自定义 Agent，保存时保留原有 ID，旧文件不改动。
+首次保存后，设置保存在 `~/Library/Application Support/DevOps Agent/config/agents.json`，权限为 `0600`。保存即时生效。
 
 ### Claude Code、DeepSeek Harness 和自定义 ACP Agent
 

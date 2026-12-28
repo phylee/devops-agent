@@ -52,12 +52,7 @@ func (e *Engine) loadAgents() {
 	}}
 	data, err := os.ReadFile(e.agentPath())
 	if errors.Is(err, os.ErrNotExist) {
-		// First save imports the previous private configuration. Leave the original untouched.
-		legacy, loadErr := acp.Load(e.Dir)
-		err = loadErr
-		for _, r := range legacy[2:] {
-			cfg.Agents = append(cfg.Agents, AgentDefinition{ID: r.ID, Name: r.Name, Command: r.Command, Args: r.Args})
-		}
+		err = nil
 	} else if err == nil {
 		var saved AgentConfig
 		if err = json.Unmarshal(data, &saved); err == nil {
