@@ -1,3 +1,4 @@
+import { agentName } from './agents';
 import { button, modal, notifyUser } from '../../components/dialog';
 import { api, dialog } from '../../api/client';
 import { esc, pre, el } from '../../components/ui';
@@ -188,7 +189,7 @@ export function messageView(getTask: () => any, refreshMsgs: () => Promise<void>
         await api().DecideApproval(t.Project,t.ID,t.Approval.ID,allow);
         await refreshMsgs();
       };
-      parts.push('<section class="agentApproval"><b>Codex 请求' + esc(t.Approval.Kind) +
+      parts.push('<section class="agentApproval"><b>' + agentName(t.AgentID) + ' 请求' + esc(t.Approval.Kind) +
         '</b><pre>' + esc(t.Approval.Detail) + '</pre><div class="actions">' +
         button('拒绝', () => decide(false)) + button('允许本次', () => decide(true),'primary') + '</div></section>');
     }

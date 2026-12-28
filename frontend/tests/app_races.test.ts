@@ -56,6 +56,8 @@ test('actual page loaders, send and deployment preview discard old project work'
       { ID: 'm1', Name: 'one', Model: 'one' },
       { ID: 'm2', Model: 'two' },
     ],
+    ACPAgents: async () => ({ Agents: [{ ID:'claude', Name:'Claude Code' },{ ID:'deepseek', Name:'DeepSeek Harness' }] }),
+    ACPInfo: async (id: string) => ({ Version: id + ' ACP' }),
     CodexInfo: async () => ({ Models: ['test-codex'], Account: 'chatgpt', Version: 'test' }),
     Settings: async () => ({ ModelID: 'm1' }),
     Project: async (path: string) => ({ Path: path }),
@@ -128,12 +130,18 @@ test('actual page loaders, send and deployment preview discard old project work'
   expect(createRequests[0].ModelID).toBe('m2');
   expect(createRequests[0].Project).toBe('A');
   expect(createRequests[0].AgentID).toBe('builtin');
+  expect(node('view').innerHTML).toContain('DeepSeek Harness');
+  node('chatAgent').value = 'claude';
+  node('chatAgent').onchange();
+  await tick();
+  expect(node('agentStatus').innerHTML).toContain('claude ACP');
+  expect(node('agentOptions').innerHTML).toContain('默认模型');
   node('chatAgent').value = 'codex';
   node('chatAgent').onchange();
   await tick();
-  expect(node('codexOptions').innerHTML).toContain('test-codex');
+  expect(node('agentOptions').innerHTML).toContain('test-codex');
   node('chatAgent').disabled = false;
-  node('codexModel').value = 'test-codex';
+  node('agentModel').value = 'test-codex';
   node('goal').value = 'fix B';
   const pending = deferred<string>();
   api.Create = (r: any) => { createRequests.push(r); return pending.promise; };

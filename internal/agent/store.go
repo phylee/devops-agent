@@ -15,6 +15,7 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 
 	"devops-agent/internal/coding"
+	"devops-agent/internal/coding/acp"
 	"devops-agent/internal/coding/codex"
 	"devops-agent/internal/credential"
 	"devops-agent/internal/identity"
@@ -24,8 +25,10 @@ import (
 )
 
 type Engine struct {
-	live     sync.Map // task ID -> *liveTurn, never persisted
-	runtimes map[string]coding.Runtime
+	acpAgents  []AgentChoice
+	acpProblem string
+	live       sync.Map // task ID -> *liveTurn, never persisted
+	runtimes   map[string]coding.Runtime
 	*llm.Service
 	*pipelines.Catalog
 	snapshotCipher cipher.AEAD
@@ -86,6 +89,14 @@ func Open(dir string, notify func(string)) (*Engine, error) {
 		return nil, err
 	}
 	e := &Engine{runtimes: map[string]coding.Runtime{codex.ID: codex.Runtime{}}, Service: &llm.Service{Dir: dir}, lock: lock, db: db, Dir: dir, workers: map[string]context.CancelFunc{}, sessions: map[string]*mcpclient.Connection{}, notify: notify}
+	agents, loadErr := acp.Load(dir)
+	if loadErr != nil {
+		e.acpProblem = loadErr.Error()
+	}
+	for _, runtime := range agents {
+		e.runtimes[runtime.ID] = runtime
+		e.acpAgents = append(e.acpAgents, AgentChoice{runtime.ID, runtime.Name})
+	}
 	e.Catalog = pipelines.NewCatalog(dir, e.loadCI)
 	if err = e.initSnapshots(); err != nil {
 		db.Close()

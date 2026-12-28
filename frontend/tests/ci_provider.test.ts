@@ -44,6 +44,7 @@ test('CI connection switches to Jenkins and saves the Jenkins fields', async () 
   const platform: any = { Repository: '', GitHubToken: '', CI: {}, Environments: [] };
   const api = {
     Models: async () => [{ ID: 'm1', Name: 'one', Model: 'one' }],
+    ACPAgents: async () => ({ Agents: [] }),
     Settings: async () => ({ ModelID: 'm1' }),
     Project: async (path: string) => ({ Path: path }),
     Platform: async () => platform,

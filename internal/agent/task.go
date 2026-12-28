@@ -44,6 +44,7 @@ type Message struct {
 }
 
 type Task struct {
+	AgentModels   []string      `json:",omitempty"`
 	LiveText      string        `json:",omitempty"`
 	Approval      *ApprovalView `json:",omitempty"`
 	AgentSession  string        `json:",omitempty"`

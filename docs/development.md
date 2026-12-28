@@ -33,6 +33,14 @@
 - `DEVOPS_CODEX_TEST=1 go test -count=1 -v ./internal/coding/codex -run TestInstalledCodex` 检查本机账户和模型列表。
 - `DEVOPS_CODEX_TURN=1 go test -count=1 ./internal/coding/codex -run TestRealConversation` 使用当前账户在临时目录发送两轮测试消息，会消耗模型额度。
 
+### ACP 适配器验证
+
+`internal/coding/acp/` 实现 ACP v1 JSON-RPC stdio。客户端仅接受单次审批，未声明客户端文件和终端能力。每轮使用独立进程，优先恢复原会话，加载时过滤历史重放。
+
+- `go test -race ./internal/coding/acp` 使用测试子进程检查恢复、模型选择、工具事件、权限和取消。
+- `DEVOPS_ACP_TEST=1 go test -v -count=1 ./internal/coding/acp -run TestInstalledAgents` 启动两种已安装适配器并在临时目录创建会话。
+- 同时设置 `DEVOPS_ACP_TURN=1` 会在两个外部 Agent 上各发送两条固定短消息并验证会话恢复，使用本机配置的供应商，可能产生费用。
+
 ## 测试和构建
 
 - `make test-ui` 运行 `frontend/tests` 中的 Bun 测试。测试使用独立的 `harness.ts` 入口加载实际页面模块，生产包不包含测试入口。

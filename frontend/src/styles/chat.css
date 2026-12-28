@@ -790,9 +790,9 @@ button.fileChip:hover {
   }
 }
 
-#codexOptions { min-width: 0; max-width: 42%; }
-#codexOptions .picker { max-width: 100%; }
-.codexStatus { color: var(--muted); font-size: 12px; margin-bottom: 8px; }
+#agentOptions { min-width: 0; max-width: 42%; }
+#agentOptions .picker { max-width: 100%; }
+.agentStatus { color: var(--muted); font-size: 12px; margin-bottom: 8px; }
 .agentApproval {
   border: 1px solid var(--accent);
   background: var(--raised);

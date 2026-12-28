@@ -27,6 +27,7 @@ type Step struct {
 
 // SessionID is emitted before executing tools so an interrupted task can resume.
 type Event struct {
+	Models           []string
 	SessionID, Delta string
 	Step             *Step
 }

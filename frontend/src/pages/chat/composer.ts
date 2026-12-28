@@ -1,3 +1,4 @@
+import { external, agentName, agentOptions } from './agents';
 import { report, button } from '../../components/dialog';
 
 import { backend } from '../../api/client';
@@ -40,9 +41,10 @@ export function createComposer(sendTask: () => Promise<void>) {
   let chatModels: any[] = [],
     chatModelID = '';
   function selectedModel() {
-    if (agent === 'codex') {
-      const input = el<HTMLInputElement>('codexModel');
-      if (!input) throw '正在检测 Codex，请稍后发送';
+    if (external(agent)) {
+      const input = el<HTMLInputElement>('agentModel');
+      if (!input) throw '正在检测 Agent，请稍后发送';
+      if (input.disabled) throw '请先解决 Agent 连接问题';
       return input.value;
     }
     const id = el<HTMLInputElement>('chatModel')?.value || chatModelID;
@@ -61,10 +63,10 @@ export function createComposer(sendTask: () => Promise<void>) {
   }
   function composer(running = false, fresh = false) {
     const runtime = fresh && !incidentDrafts.get(session.project.Path)
-      ? picker('chatAgent', [['builtin', '内置 Agent'], ['codex', 'Codex']], agent)
-      : '<span class="pill">' + (agent === 'codex' ? 'Codex' : '内置 Agent') + '</span>';
-    const model = agent === 'codex'
-      ? '<div id="codexOptions"><small>正在检测 Codex…</small></div>'
+      ? picker('chatAgent', agentOptions(), agent)
+      : '<span class="pill">' + agentName(agent) + '</span>';
+    const model = external(agent)
+      ? '<div id="agentOptions"><small>正在检测 Agent…</small></div>'
       : chatModels.length
       ? picker('chatModel', modelOptions(), chatModelID)
       : button('添加提供商', () => editModel(null));
@@ -82,7 +84,7 @@ export function createComposer(sendTask: () => Promise<void>) {
     return (
       '<div class="composer"><div class="composerBox">' +
       attachment +
-      (agent === 'codex' ? '<div id="codexStatus" class="codexStatus"></div>' : '') +
+      (external(agent) ? '<div id="agentStatus" class="agentStatus"></div>' : '') +
       '<textarea id="goal" aria-label="对话输入" rows="2" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="' +
       (running ? '等待本轮完成…' : fresh ? '描述任务或输入问题…' : '继续对话…') +
       '"></textarea><div class="composerBar">' +
@@ -118,6 +120,7 @@ export function createComposer(sendTask: () => Promise<void>) {
     if (session.newChat) requestAnimationFrame(() => g.focus());
   }
 
+  let refreshModels: (models: string[]) => void = () => {};
   function prepareComposer(path: string, models: any[], current: any, defaults: any) {
     agent = current ? current.AgentID || 'builtin' : incidentDrafts.get(path) ? 'builtin' : agents.get(path) || 'builtin';
     chatModels = models || [];
@@ -131,26 +134,40 @@ export function createComposer(sendTask: () => Promise<void>) {
         agentInput.disabled = true;
         render().catch(report);
       };
-      const slot = el('codexOptions');
-      if (agent === 'codex' && slot) {
-        const modelKey = draftKey + '|codex';
-        const saved = modelDrafts.get(modelKey) ?? current?.Config?.ModelID ?? '';
-        const status = el('codexStatus');
-        const show = (info: any) => {
-          if (el('codexOptions') !== slot) return;
-          const names: string[] = [...new Set<string>(info.Models || [])];
-          if (saved && !names.includes(saved)) names.unshift(saved);
-          const options = names.map(n => [n,n]);
-          if (!current?.Config?.ModelID) options.unshift(['','默认模型']);
-          slot.innerHTML = picker('codexModel', options, saved);
+      refreshModels = () => {};
+      const slot = el('agentOptions');
+      if (external(agent) && slot) {
+        const modelKey = draftKey + '|' + agent;
+        const status = el('agentStatus');
+        let models: string[] = current?.AgentModels || [];
+        let connected = false;
+        const update = (names: string[], disabled = false) => {
+          if (el('agentOptions') !== slot) return;
+          const saved = modelDrafts.get(modelKey) ?? current?.Config?.ModelID ?? '';
+          const available = [...new Set(names)];
+          if (saved && !available.includes(saved)) available.unshift(saved);
+          const options = available.map(n => [n, n]);
+          if (!current?.Config?.ModelID) options.unshift(['', '默认模型']);
+          slot.innerHTML = picker('agentModel', options, saved);
           hydratePickers(slot);
-          const input = el<HTMLInputElement>('codexModel');
-          input.onchange = () => modelDrafts.set(modelKey,input.value);
-          status.innerHTML = esc([info.Version, info.Account, info.Problem || '工作区可写 · 敏感操作按 Codex 策略询问 · 不支持自动撤销'].filter(Boolean).join(' · ')) +
+          const input = el<HTMLInputElement>('agentModel');
+          input.disabled = disabled;
+          input.onchange = () => modelDrafts.set(modelKey, input.value);
+        };
+        if (agent !== 'codex') refreshModels = (next) => {
+          models = next;
+          if (connected) update(next);
+        };
+        const show = (info: any) => {
+          if (el('agentOptions') !== slot) return;
+          connected = !info.Unavailable;
+          update(info.Models || models, !connected);
+          status.innerHTML = esc([info.Version, info.Account, info.Problem || '按 Agent 自身权限运行 · 不支持自动撤销'].filter(Boolean).join(' · ')) +
             (info.Problem ? button('重新检测', () => render(), 'quiet') : '');
           status.title = info.Path || '';
         };
-        backend().CodexInfo().then(show).catch((err: unknown) => show({Problem:String(err)}));
+        const detection = agent === 'codex' ? backend().CodexInfo() : backend().ACPInfo(agent);
+        detection.then(show).catch((err: unknown) => show({Problem:String(err), Unavailable:true}));
       }
       const modelInput = el<HTMLInputElement>('chatModel');
       if (modelInput && !session.showChats) {
@@ -164,5 +181,5 @@ export function createComposer(sendTask: () => Promise<void>) {
       bindComposer();
     };
   }
-  return { prepareComposer, composer, selectedModel, selectedAgent };
+  return { prepareComposer, composer, selectedModel, selectedAgent, updateModels: (next: string[]) => refreshModels(next) };
 }

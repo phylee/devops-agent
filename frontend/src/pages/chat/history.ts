@@ -1,3 +1,4 @@
+import { agentName } from './agents';
 import { button, confirmAction } from '../../components/dialog';
 import { api } from '../../api/client';
 import { esc, header } from '../../components/ui';
@@ -54,7 +55,7 @@ function chatItem(t: any) {
     '</span></span><span class="chatPreview">' +
     esc(firstLine(preview, 110)) +
     '</span><span class="chatMeta">' +
-    (t.AgentID === 'codex' ? 'Codex · ' : '内置 Agent · ') +
+    agentName(t.AgentID) + ' · ' +
     esc(when(t.Updated)) +
     ' · ' +
     t.MessageCount +

@@ -1,3 +1,4 @@
+import { external, registerAgents } from './agents';
 import { createComposer, modelDrafts, imeComposing } from './composer';
 import { chatHeader, chatItem, taskActions, taskListControls } from './history';
 import { messageView } from './messages';
@@ -23,7 +24,7 @@ const { messageRows, threadMessages, loadOlder, liveTail, chatEmpty } = messageV
   refreshMsgs
 );
 let sending = false;
-const { prepareComposer, composer, selectedModel, selectedAgent } = createComposer(sendTask);
+const { prepareComposer, composer, selectedModel, selectedAgent, updateModels } = createComposer(sendTask);
 let pendingRefresh = false,
   pollTimer: any;
 function contextUsage(h: any) {
@@ -61,7 +62,7 @@ function threadStatus(t: any) {
   const running = t.Status === '运行中',
     msgs = t.Messages || [],
     last = msgs[msgs.length - 1];
-  const controls = t.AgentID === 'codex' ? [] : [button(('上下文 ' + contextUsage(t.History)).trim(), () => showContext(t), 'quiet')];
+  const controls = external(t.AgentID) ? [] : [button(('上下文 ' + contextUsage(t.History)).trim(), () => showContext(t), 'quiet')];
   if (t.BuildSource) {
     const source: BuildSource = t.BuildSource;
     controls.push(button('来源构建', () => inspectBuild(source.URL)));
@@ -81,7 +82,7 @@ function threadStatus(t: any) {
         await refreshMsgs();
       })
     );
-  else if (t.AgentID !== 'codex' && !t.ArchivedAt && last?.Role === 'assistant')
+  else if (!external(t.AgentID) && !t.ArchivedAt && last?.Role === 'assistant')
     controls.push(
       button(
         '重新生成',
@@ -112,11 +113,13 @@ function scrollThread() {
 }
 async function tasksPage() {
   const path = session.project.Path;
-  const [result, models, defaults] = await Promise.all([
+  const [result, models, defaults, registry] = await Promise.all([
     api().TaskSummaries(path, session.archivedChats, session.taskOffset),
     api().Models(),
     api().Settings(),
+    api().ACPAgents(),
   ]);
+  registerAgents(registry.Agents || []);
   const tasks: any[] = result.Items;
 
   if (!session.newChat && !session.showChats && !session.activeChat && tasks.length)
@@ -174,6 +177,7 @@ async function tasksPage() {
       composer(false, true) +
       '</div>';
   }
+  if (registry.Problem && el('goal')) el('goal').insertAdjacentHTML('beforebegin', '<small class="danger">' + esc(registry.Problem) + '</small>');
   hydratePickers(view);
   schedulePoll();
   bindComposer();
@@ -201,7 +205,7 @@ async function sendTask() {
     return;
   }
   if (el<HTMLInputElement>('chatAgent')?.disabled) return;
-  const chosen = selectedModel();
+  const chosen = selectedModel(), chosenAgent = selectedAgent();
   const path = session.project.Path,
     id = session.activeChat,
     stamp = viewIdentity(),
@@ -217,7 +221,7 @@ async function sendTask() {
     const created = id
       ? (await backend().SendWithModel(id, goal, chosen), id)
       : await backend().Create({
-          AgentID: selectedAgent(),
+          AgentID: chosenAgent,
           ModelID: chosen,
           Project: path,
           Goal: goal,
@@ -232,7 +236,7 @@ async function sendTask() {
       buildDrafts.delete(path);
       incidentDrafts.delete(path);
       modelDrafts.delete(draftKey);
-      modelDrafts.delete(draftKey + '|codex');
+      modelDrafts.delete(draftKey + '|' + chosenAgent);
     }
     if (id && viewIdentity() === stamp) {
       await refreshMsgs().catch(report);
@@ -304,6 +308,8 @@ async function refreshMsgs() {
   }
   if (seq !== refreshSequence) return;
   const previous = currentTask;
+  if (t.AgentModels && JSON.stringify(t.AgentModels) !== JSON.stringify(previous?.AgentModels))
+    updateModels(t.AgentModels);
   currentTask = t;
   schedulePoll();
   const box = el('chatThread');

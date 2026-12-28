@@ -2,6 +2,7 @@ package main
 
 import (
 	"devops-agent/internal/agent"
+	"devops-agent/internal/coding/acp"
 	"devops-agent/internal/coding/codex"
 )
 
@@ -49,3 +50,5 @@ func (a *App) CodexInfo() codex.Info { return codex.Detect(a.ctx) }
 func (a *App) DecideApproval(project, id, request string, allow bool) error {
 	return a.core.DecideApproval(project, id, request, allow)
 }
+func (a *App) ACPAgents() agent.ACPList   { return a.core.ACPAgents() }
+func (a *App) ACPInfo(id string) acp.Info { return a.core.ACPInfo(a.ctx, id) }

@@ -10,6 +10,34 @@ Go + Wails 桌面客户端。打开本地项目目录后，可以与 Agent 连�
 2. 若使用内置 Agent，在左下角“设置”添加兼容 OpenAI Chat Completions 的模型，可以保存多个并选一个作为当前模型，不需要先打开仓库。本地 Ollama 的示例地址为 `http://localhost:11434/v1`，远程模型必须使用 HTTPS。设置按 API 地址和密钥归组，每个提供商一行，编辑时取消勾选可移除模型。每组共用 API Key，留空保留原值；已保存的 Key 以掩码显示，可点“显示”查看或“复制”拷贝。删除模型会一并删除其密钥。模型名称可以点“获取列表”从端点读取，勾选多个后点“保存提供商”，也可手动输入逗号分隔的模型名（要求端点提供 OpenAI 兼容的 `/models`）。新对话使用默认模型，可在输入框左下角切换，发送后会话记住本次选择。配置（含明文密钥）保存在当前用户的 `~/Library/Application Support/DevOps Agent/config/models.json`，文件权限为 `0600`。MCP、CI 和观测连接的 Token 保存在同一目录的 `config/tokens.json`（0600），不写入数据库、任务记录或项目配置。同一页还可以调整“每轮工具调用上限”（默认 24，可设 4–200）：它限制单条消息内最多连续执行多少次工具调用，达到上限后回复“继续”会再给一轮预算。
 3. 多个会话可以同时运行，通过“会话历史”切换不会停止后台任务，输入草稿和未发送的模型选择按会话保留到本次客户端退出。原模型已删除时需重新选择。运行中每 5 秒补查状态，弹窗期间收到的任务变更在关闭后刷新。内置 Agent 对同一文件的读写操作加锁；使用原始文件内容的哈希检测变化（模型看到的内容仍会脱敏），文件读取后发生变化时会拒绝旧内容覆盖，要求重新读取。同文件未读取写入也会拦截其他会话的已记录修改。
 
+### Claude Code、DeepSeek Harness 和自定义 ACP Agent
+
+在「任务工作台 → 新对话」选择 Claude Code 或 DeepSeek Harness。工作台会通过本地 ACP v1 进程握手。首轮使用 Agent 默认模型，会话建立后可选择 Agent 返回的其他模型。登录、模型费用及工具权限沿用 Agent 自身配置，握手成功不代表账户可用。只在信任的项目中启用外部 Agent。外部 Agent 可直接修改文件，客户端只处理它主动发来的权限请求，不提供额外的文件系统沙箱或自动撤销。
+
+本机已经有 `claude-agent-acp` 或 `dsh` 命令时可以直接使用。新机器可安装到专用目录。以下版本在 macOS ARM64、Node 24.24.0 下验证。
+
+```bash
+AGENTS_DIR="$HOME/Library/Application Support/DevOps Agent/agents"
+npm install --prefix "$AGENTS_DIR" --ignore-scripts @agentclientprotocol/claude-agent-acp@0.120.1 @deepseek-ai/dsh@0.3.0-rc.5
+```
+
+DeepSeek Harness 这个版本要求 Node 24.22.3 以上的 24.x 或 26.13.1 及以上。macOS ARM64 可单独执行 `npm install --prefix "$AGENTS_DIR/runtime" --ignore-scripts node-bin-darwin-arm64@24.24.0`。客户端优先使用专用目录下的 Node 和适配器。Claude 适配器使用配套 CLI，DeepSeek 运行 `dsh --profile acp`。客户端不会自动下载程序。
+
+自定义 ACP Agent 可添加到 `~/Library/Application Support/DevOps Agent/config/acp.json`，重启后在新对话中选择。示例如下。
+
+```json
+[
+  {
+    "id": "local-agent",
+    "name": "Local Agent",
+    "command": "/usr/local/bin/my-agent",
+    "args": ["--acp"]
+  }
+]
+```
+
+只登记可信程序的绝对路径，不要把密钥写入参数。自定义 ID 以小写字母开头，可含小写字母、数字、连字符和下划线，最长 40 个字符。保留 ID 以便历史会话恢复。适配器需要支持 ACP v1 的 `session/resume` 或 `session/load` 才能跨轮续接。客户端不会把历史会话自动转交给其他 Agent。
+
 ### 使用本地 Codex
 
 在终端安装 Codex CLI 并通过 `codex login` 登录。在「任务工作台 → 新对话」输入框下方选择 **Codex**，等待检测完成，选择默认模型或列表中的模型即可发送，无需配置内置模型。客户端从 PATH、`~/.local/bin`、`/opt/homebrew/bin` 和 `/usr/local/bin` 查找可执行文件。旧会话继续使用内置 Agent。切换 Agent 需新建会话。

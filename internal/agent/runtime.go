@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"devops-agent/internal/coding"
+	"devops-agent/internal/coding/acp"
 )
 
 type builtin struct {
@@ -69,6 +70,7 @@ func (e *Engine) dispatch(ctx context.Context, t *Task) (coding.Result, error) {
 		}
 		if ev.SessionID != "" {
 			t.AgentSession = ev.SessionID
+			t.AgentModels = ev.Models
 			return e.save(t, "已连接 Agent 会话")
 		}
 		if ev.Step != nil {
@@ -77,4 +79,19 @@ func (e *Engine) dispatch(ctx context.Context, t *Task) (coding.Result, error) {
 		}
 		return nil
 	}})
+}
+
+type AgentChoice struct{ ID, Name string }
+type ACPList struct {
+	Agents  []AgentChoice
+	Problem string
+}
+
+func (e *Engine) ACPAgents() ACPList { return ACPList{e.acpAgents, e.acpProblem} }
+func (e *Engine) ACPInfo(ctx context.Context, id string) acp.Info {
+	r, ok := e.runtimes[id].(acp.Runtime)
+	if !ok {
+		return acp.Info{Problem: "未注册的 ACP Agent"}
+	}
+	return r.Detect(ctx)
 }
