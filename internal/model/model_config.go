@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"devops-agent/internal/httpclient"
 	"devops-agent/internal/identity"
 )
 
@@ -19,6 +18,7 @@ type Model struct {
 }
 
 type StoredModel struct {
+	Protocol                  string
 	Network                   ProviderNetwork
 	ID, Name, Endpoint, Model string
 	ProviderID, ProviderName  string
@@ -37,7 +37,7 @@ func (e *Service) ModelsPath() string { return filepath.Join(e.Dir, "config", "m
 func (e *Service) legacyModelPath() string { return filepath.Join(e.Dir, "config", "model.json") }
 
 func DefaultSettings() Settings {
-	return Settings{Endpoint: "http://localhost:11434/v1", MaxSteps: 50, Minutes: 30, RetentionDays: 30}
+	return Settings{Endpoint: "http://localhost:11434", MaxSteps: 50, Minutes: 30, RetentionDays: 30}
 }
 
 func modelView(m StoredModel) Model {
@@ -136,7 +136,7 @@ func (e *Service) SaveModel(m Model, input string, clear bool) (Model, error) {
 	endpoint := strings.TrimSpace(m.Endpoint)
 	modelName := strings.TrimSpace(m.Model)
 	name := strings.TrimSpace(m.Name)
-	if err := httpclient.ValidateEndpoint(endpoint); err != nil {
+	if err := validateModelEndpoint(endpoint); err != nil {
 		return Model{}, err
 	}
 	if modelName == "" {

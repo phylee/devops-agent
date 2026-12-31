@@ -19,12 +19,18 @@ func (e *Service) ModelList(endpoint, modelID, apiKey string) ([]string, error) 
 	return e.FetchModels(endpoint, modelID, apiKey, ProviderNetwork{})
 }
 func (e *Service) FetchModels(endpoint, modelID, apiKey string, network ProviderNetwork) ([]string, error) {
+	return e.FetchProtocolModels(endpoint, modelID, apiKey, "", network)
+}
+func (e *Service) FetchProtocolModels(endpoint, modelID, apiKey, protocol string, network ProviderNetwork) ([]string, error) {
+	if err := validateProtocol(protocol); err != nil {
+		return nil, err
+	}
 	endpoint = strings.TrimSpace(endpoint)
-	if err := httpclient.ValidateEndpoint(endpoint); err != nil {
+	if err := validateModelEndpoint(endpoint); err != nil {
 		return nil, err
 	}
 	token := strings.TrimSpace(apiKey)
-	if token == "" && modelID != "" {
+	if (token == "" || protocol == "") && modelID != "" {
 		f, err := e.readModels()
 		if err != nil {
 			return nil, err
@@ -33,10 +39,15 @@ func (e *Service) FetchModels(endpoint, modelID, apiKey string, network Provider
 			if m.ID != modelID && m.ProviderID != modelID {
 				continue
 			}
-			if strings.TrimRight(m.Endpoint, "/") != strings.TrimRight(endpoint, "/") {
+			if token == "" && strings.TrimRight(m.Endpoint, "/") != strings.TrimRight(endpoint, "/") {
 				return nil, errors.New("更换地址后请重新输入 API Key")
 			}
-			token = m.APIKey
+			if token == "" {
+				token = m.APIKey
+			}
+			if protocol == "" {
+				protocol = m.Protocol
+			}
 			break
 		}
 	}
@@ -44,9 +55,9 @@ func (e *Service) FetchModels(endpoint, modelID, apiKey string, network Provider
 	if err != nil {
 		return nil, err
 	}
-	url := strings.TrimRight(endpoint, "/") + "/models"
+	url := modelAPIURL(endpoint, "/models")
 	var data struct{ Data []struct{ ID string } }
-	if err := httpclient.RequestWithClient(context.Background(), client, "GET", url, token, nil, &data); err != nil {
+	if err := httpclient.RequestWithHeaders(context.Background(), client, "GET", url, modelHeaders(protocol, token), nil, &data); err != nil {
 		fmt.Fprintf(os.Stderr, "model list %s failed: %v\n", url, err)
 		return nil, fmt.Errorf("获取模型列表失败: %w", err)
 	}
@@ -95,7 +106,7 @@ func (e *Service) connectionModel(modelID, endpoint string) (StoredModel, error)
 func (e *Service) ImportModels(endpoint, source, key string, names []string) error {
 	endpoint = strings.TrimSpace(endpoint)
 	key = strings.TrimSpace(key)
-	if err := httpclient.ValidateEndpoint(endpoint); err != nil {
+	if err := validateModelEndpoint(endpoint); err != nil {
 		return err
 	}
 	if len(names) == 0 {

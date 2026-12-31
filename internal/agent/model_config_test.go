@@ -18,14 +18,14 @@ func TestModelConfigLifecycle(t *testing.T) {
 	e := engine(t)
 	const first = "fixture-key-001"
 	const second = "fixture-key-002"
-	a, err := e.SaveModel(Model{Name: "本地", Endpoint: "http://localhost:11434/v1", Model: "qwen"}, "", false)
+	a, err := e.SaveModel(Model{Name: "本地", Endpoint: "http://localhost:11434", Model: "qwen"}, "", false)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if a.ID == "" || a.HasAPIKey {
 		t.Fatalf("unexpected model view: %+v", a)
 	}
-	b, err := e.SaveModel(Model{Name: "远程", Endpoint: "https://model.example/v1", Model: "fixture"}, first, false)
+	b, err := e.SaveModel(Model{Name: "远程", Endpoint: "https://model.example", Model: "fixture"}, first, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,7 +67,7 @@ func TestModelConfigLifecycle(t *testing.T) {
 	if token, err = e.ModelToken(a.ID, a.Endpoint); err != nil || token != "" {
 		t.Fatal("tokens must not leak across models", err)
 	}
-	if _, err := e.SaveModel(Model{ID: b.ID, Name: b.Name, Endpoint: "https://other.example/v1", Model: b.Model}, "", false); err == nil {
+	if _, err := e.SaveModel(Model{ID: b.ID, Name: b.Name, Endpoint: "https://other.example", Model: b.Model}, "", false); err == nil {
 		t.Fatal("endpoint change without key accepted")
 	}
 	if _, err = e.SaveModel(Model{ID: b.ID, Name: b.Name, Endpoint: b.Endpoint, Model: b.Model}, second, false); err != nil {
@@ -107,7 +107,7 @@ func TestModelConfigLifecycle(t *testing.T) {
 func TestModelConfigDefaults(t *testing.T) {
 	e := engine(t)
 	s, err := e.Settings()
-	if err != nil || s.Endpoint != "http://localhost:11434/v1" || s.Model != "" || s.HasAPIKey || s.MaxSteps != 50 {
+	if err != nil || s.Endpoint != "http://localhost:11434" || s.Model != "" || s.HasAPIKey || s.MaxSteps != 50 {
 		t.Fatal("unexpected defaults", s, err)
 	}
 	models, err := e.Models()
@@ -131,7 +131,7 @@ func TestBudgetSetting(t *testing.T) {
 	if err != nil || s.MaxSteps != 48 {
 		t.Fatalf("budget not persisted: %+v %v", s, err)
 	}
-	if _, err := e.SaveModel(Model{Name: "fixture", Endpoint: "http://localhost:11434/v1", Model: "qwen"}, "", false); err != nil {
+	if _, err := e.SaveModel(Model{Name: "fixture", Endpoint: "http://localhost:11434", Model: "qwen"}, "", false); err != nil {
 		t.Fatal(err)
 	}
 	s, err = e.Settings()
@@ -149,7 +149,7 @@ func TestBudgetSetting(t *testing.T) {
 
 func TestModelKeyReveal(t *testing.T) {
 	e := engine(t)
-	m, err := e.SaveModel(Model{Name: "with-key", Endpoint: "https://model.example/v1", Model: "fixture"}, "secret-key", false)
+	m, err := e.SaveModel(Model{Name: "with-key", Endpoint: "https://model.example", Model: "fixture"}, "secret-key", false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +157,7 @@ func TestModelKeyReveal(t *testing.T) {
 	if err != nil || secret != "secret-key" {
 		t.Fatalf("reveal %q %v", secret, err)
 	}
-	plain, err := e.SaveModel(Model{Name: "plain", Endpoint: "https://model.example/v1", Model: "fixture"}, "", false)
+	plain, err := e.SaveModel(Model{Name: "plain", Endpoint: "https://model.example", Model: "fixture"}, "", false)
 	if err != nil {
 		t.Fatal(err)
 	}

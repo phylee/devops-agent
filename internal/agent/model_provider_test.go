@@ -15,7 +15,7 @@ import (
 
 func TestProviderGroupingAndEdit(t *testing.T) {
 	e := engine(t)
-	const url = "https://example.com/v1"
+	const url = "https://example.com"
 	if err := e.ImportModels(url, "", "first", []string{"a", "b"}); err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +123,7 @@ func TestProviderNetworkOptions(t *testing.T) {
 	}))
 	defer proxy.Close()
 	opts := ProviderNetwork{Proxy: proxy.URL, TimeoutSeconds: 9}
-	const endpoint = "http://localhost:12345/v1"
+	const endpoint = "http://localhost:12345"
 	if err := e.ConfigureProvider("", endpoint, "fixture", []string{"local"}, "local", "Test", opts); err != nil {
 		t.Fatal(err)
 	}

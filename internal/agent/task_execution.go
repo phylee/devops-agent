@@ -228,7 +228,7 @@ func (e *Engine) runTurn(ctx context.Context, t *Task) (string, []string, []Step
 				return "", nil, nil, errors.New("JSON 模式收到意外工具调用")
 			}
 			normalizeCalls(result.ToolCalls, round)
-			messages = append(messages, llm.ChatMessage{Role: "assistant", Content: result.Content, ToolCalls: result.ToolCalls})
+			messages = append(messages, llm.ChatMessage{Role: "assistant", Content: result.Content, ToolCalls: result.ToolCalls, Reasoning: result.Reasoning})
 			for i := range result.ToolCalls {
 				if ctx.Err() != nil {
 					return "", nil, nil, ctx.Err()

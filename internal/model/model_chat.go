@@ -14,15 +14,15 @@ import (
 	"time"
 
 	"devops-agent/internal/credential"
-	"devops-agent/internal/httpclient"
 	"devops-agent/internal/textutil"
 )
 
 type ChatMessage struct {
-	Role       string         `json:"role"`
-	Content    string         `json:"content"`
-	ToolCalls  []ChatToolCall `json:"tool_calls,omitempty"`
-	ToolCallID string         `json:"tool_call_id,omitempty"`
+	Reasoning  []json.RawMessage `json:"-"`
+	Role       string            `json:"role"`
+	Content    string            `json:"content"`
+	ToolCalls  []ChatToolCall    `json:"tool_calls,omitempty"`
+	ToolCallID string            `json:"tool_call_id,omitempty"`
 }
 
 // chatToolCall 是 OpenAI/DeepSeek 兼容接口返回的原生工具调用。
@@ -57,6 +57,7 @@ func (a *ToolCallArguments) UnmarshalJSON(b []byte) error {
 }
 
 type chatResult struct {
+	Reasoning []json.RawMessage
 	Usage     Usage
 	Finish    string
 	Content   string
@@ -68,13 +69,12 @@ func (e *Service) Chat(ctx context.Context, s Settings, messages []ChatMessage) 
 	return res.Content, err
 }
 
-// chatWithTools 调用 OpenAI 兼容的 /chat/completions。tools 为空时退化为纯文本补全，
-// 这样不支持函数调用的端点仍然可以用 JSON 动作协议工作。
+// ChatWithTools 使用提供商配置的协议发送消息和可选工具。
 func (e *Service) ChatWithTools(ctx context.Context, s Settings, messages []ChatMessage, tools []map[string]any) (chatResult, error) {
 	return e.request(ctx, s, messages, tools, nil)
 }
 func (e *Service) request(ctx context.Context, s Settings, messages []ChatMessage, tools []map[string]any, emit func(string)) (chatResult, error) {
-	if err := httpclient.ValidateEndpoint(s.Endpoint); err != nil {
+	if err := validateModelEndpoint(s.Endpoint); err != nil {
 		return chatResult{}, err
 	}
 	model, err := e.connectionModel(s.ModelID, s.Endpoint)
@@ -82,24 +82,43 @@ func (e *Service) request(ctx context.Context, s Settings, messages []ChatMessag
 	if err != nil {
 		return chatResult{}, err
 	}
-	payload := map[string]any{"model": s.Model, "messages": messages}
-	if len(tools) > 0 {
-		payload["tools"] = tools
-		payload["tool_choice"] = "auto"
+	if err := validateProtocol(model.Protocol); err != nil {
+		return chatResult{}, err
 	}
-	if emit != nil {
-		payload["stream"] = true
-		payload["stream_options"] = map[string]bool{"include_usage": true}
+	var payload map[string]any
+	var path string
+	switch model.Protocol {
+	case "openai-responses":
+		path = "/responses"
+		payload, err = responsesPayload(s.Model, messages, tools, emit != nil)
+	case "anthropic":
+		path = "/messages"
+		payload, err = anthropicPayload(s.Model, messages, tools, emit != nil)
+	default:
+		path = "/chat/completions"
+		payload = map[string]any{"model": s.Model, "messages": messages}
+		if len(tools) > 0 {
+			payload["tools"] = tools
+			payload["tool_choice"] = "auto"
+		}
+		if emit != nil {
+			payload["stream"] = true
+			payload["stream_options"] = map[string]bool{"include_usage": true}
+		}
 	}
-	b, _ := json.Marshal(payload)
-	req, err := http.NewRequestWithContext(ctx, "POST", strings.TrimRight(s.Endpoint, "/")+"/chat/completions", bytes.NewReader(b))
 	if err != nil {
 		return chatResult{}, err
 	}
-	req.Header.Set("Content-Type", "application/json")
-	if token != "" {
-		req.Header.Set("Authorization", "Bearer "+token)
+	b, err := json.Marshal(payload)
+	if err != nil {
+		return chatResult{}, err
 	}
+	req, err := http.NewRequestWithContext(ctx, "POST", modelAPIURL(s.Endpoint, path), bytes.NewReader(b))
+	if err != nil {
+		return chatResult{}, err
+	}
+	req.Header = modelHeaders(model.Protocol, token)
+	req.Header.Set("Content-Type", "application/json")
 	client, err := model.Network.Client(2 * time.Minute)
 	if err != nil {
 		return chatResult{}, err
@@ -152,6 +171,12 @@ done:
 	}
 	defer res.Body.Close()
 	if res.StatusCode == 200 && strings.Contains(res.Header.Get("Content-Type"), "text/event-stream") {
+		if model.Protocol == "openai-responses" {
+			return responsesStream(res.Body, emit)
+		}
+		if model.Protocol == "anthropic" {
+			return anthropicStream(res.Body, emit)
+		}
 		return streamResponse(res.Body, emit)
 	}
 	body, readErr := io.ReadAll(io.LimitReader(res.Body, 8<<20))
@@ -160,6 +185,12 @@ done:
 	}
 	if res.StatusCode != 200 {
 		return chatResult{}, &ModelHTTPError{Status: res.StatusCode, Body: string(body)}
+	}
+	if model.Protocol == "anthropic" {
+		return anthropicResponse(body)
+	}
+	if model.Protocol == "openai-responses" {
+		return parseResponses(body)
 	}
 	var data struct {
 		Usage   Usage

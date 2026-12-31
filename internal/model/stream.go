@@ -95,7 +95,7 @@ func streamResponse(r io.Reader, emit func(string)) (chatResult, error) {
 
 // Remember only explicit protocol rejections for this provider/model in this process.
 func (e *Service) Turn(ctx context.Context, s Settings, m []ChatMessage, tools []map[string]any, emit func(string)) (chatResult, error) {
-	key := s.Endpoint + "|" + s.Model
+	key := s.ModelID + "|" + s.Endpoint + "|" + s.Model
 	_, off := e.noStream.Load(key)
 	if off || len(tools) == 0 {
 		emit = nil

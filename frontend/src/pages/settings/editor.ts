@@ -54,7 +54,7 @@ export function modelSettings({
             '</div></article>'
           );
         })
-        .join('') || empty('尚未添加提供商', '配置一个兼容 OpenAI 的接口即可添加模型。');
+        .join('') || empty('尚未添加提供商', '选择协议格式并填写 Endpoint URL 即可添加模型。');
     const budget =
       '<article class="card"><h2>执行预算</h2><p>每个用户回合最多允许的工具调用次数。达到上限后可以回复“继续”，再获得一轮预算。</p><label for="maxSteps">每轮工具调用上限</label><div class="fieldRow"><input id="maxSteps" type="number" min="4" max="200" step="1" value="' +
       (s.MaxSteps || defaultMaxSteps) +
@@ -90,7 +90,7 @@ export function modelSettings({
   }
   function editModel(m: any, defaultName = '') {
     const hasKey = !!m?.HasAPIKey;
-    const network = () => ({ Proxy: val('modelProxy').trim(), TimeoutSeconds: Number(val('modelTimeout')) });
+    const network = m?.Network ?? { Proxy: '', TimeoutSeconds: 0 };
     const initial: string[] = (m?.Models || []).map((v: any) => v.Model);
     const selected = () =>
       Array.from(
@@ -118,22 +118,28 @@ export function modelSettings({
     };
     modal(
       m ? '编辑提供商' : '添加提供商',
-      field('提供商名称（可选）', 'providerName', m?.Name || '') +
-        field('兼容 OpenAI 的 API 地址', 'endpoint', m?.Endpoint || 'http://localhost:11434/v1') +
+      field('提供商名称（必填）', 'providerName', m?.Name || '') +
+        '<label for="protocol">协议格式</label><select id="protocol">' +
+        '<option value="openai">OpenAI · Chat Completions</option>' +
+        '<option value="openai-responses">OpenAI · Responses</option>' +
+        '<option value="anthropic">Anthropic · Messages</option></select>' +
+        field('Endpoint URL', 'endpoint', m?.Endpoint || 'http://localhost:11434', 'url') +
+        '<small>只填基础地址，无需添加 /v1 或接口路径。</small>' +
         '<label for="mkey">API Key</label><div class="fieldRow"><input id="mkey" type="password" autocomplete="new-password" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="' +
         (hasKey ? '*'.repeat(48) : 'API Key（可选）') +
         '">' +
         (hasKey ? '<button id="toggleKey">显示</button><button id="copyKey">复制</button>' : '') +
         '</div>' +
         (hasKey ? '<small>已保存，留空保留原 Key</small>' : '') +
-        '<details><summary>网络设置</summary>' +
-        field('代理地址（可选，不含凭据）', 'modelProxy', m?.Network?.Proxy || '') +
-        field('请求超时（秒，留空使用默认值）', 'modelTimeout', m?.Network?.TimeoutSeconds || '', 'number') +
-        '</details>' +
         '<label for="manualModels">模型（可多选）</label><div class="fieldRow"><input id="manualModels" placeholder="手动输入模型名，多个用逗号分隔"><button id="fetchModels">获取列表</button></div><div id="modelList" class="modelList"></div><div class="actions">' +
         button(
           '保存提供商',
           async () => {
+            const providerName = val('providerName').trim();
+            if (!providerName) {
+              el('providerName').focus();
+              throw '请输入提供商名称';
+            }
             const names = [
               ...new Set([
                 ...selected(),
@@ -150,8 +156,9 @@ export function modelSettings({
               val('mkey'),
               names,
               defaultName,
-              val('providerName'),
-              network()
+              providerName,
+              val('protocol'),
+              network
             );
             await done('提供商已保存');
           },
@@ -160,6 +167,14 @@ export function modelSettings({
         '</div>'
     );
     draw(initial, initial);
+    const protocol = el<HTMLSelectElement>('protocol');
+    protocol.value = m?.Protocol || 'openai';
+    protocol.onchange = () => {
+      const endpoint = el('endpoint') as HTMLInputElement;
+      if (!m && !val('mkey') && ['http://localhost:11434', 'https://api.anthropic.com'].includes(endpoint.value)) {
+        endpoint.value = val('protocol') === 'anthropic' ? 'https://api.anthropic.com' : 'http://localhost:11434';
+      }
+    };
     el('modelList').onchange = (ev) => {
       const input = ev.target as HTMLInputElement;
       const row = input.closest('.modelChoice')!;
@@ -218,7 +233,7 @@ export function modelSettings({
       btn.disabled = true;
       btn.textContent = '获取中…';
       try {
-        const list = await api().ModelList(val('endpoint'), m?.ID || '', val('mkey'), network());
+        const list = await api().ModelList(val('endpoint'), m?.ID || '', val('mkey'), val('protocol'), network);
         if (!list.length) {
           report('端点没有返回模型');
           return;

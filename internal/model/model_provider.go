@@ -14,16 +14,17 @@ import (
 )
 
 type ModelProvider struct {
+	Protocol           string
 	Network            ProviderNetwork
 	ID, Endpoint, Name string
 	HasAPIKey          bool
 	Models             []Model
 }
 
-type providerKey struct{ endpoint, key string }
+type providerKey struct{ endpoint, key, protocol string }
 
 func (m StoredModel) provider() providerKey {
-	return providerKey{strings.TrimRight(m.Endpoint, "/"), m.APIKey}
+	return providerKey{strings.TrimRight(m.Endpoint, "/"), m.APIKey, protocolName(m.Protocol)}
 }
 
 func (e *Service) ModelProviders() ([]ModelProvider, error) {
@@ -39,7 +40,7 @@ func (e *Service) ModelProviders() ([]ModelProvider, error) {
 		if !ok {
 			i = len(out)
 			index[k] = i
-			out = append(out, ModelProvider{Network: m.Network, ID: m.ProviderID, Name: m.ProviderName, Endpoint: m.Endpoint, HasAPIKey: m.APIKey != ""})
+			out = append(out, ModelProvider{Protocol: protocolName(m.Protocol), Network: m.Network, ID: m.ProviderID, Name: m.ProviderName, Endpoint: m.Endpoint, HasAPIKey: m.APIKey != ""})
 		}
 		out[i].Models = append(out[i].Models, modelView(m))
 	}
@@ -56,13 +57,19 @@ func (e *Service) RemoveProvider(source string) error {
 	if source == "" {
 		return errors.New("请选择提供商")
 	}
-	return e.updateProvider(source, "", "", nil, "", "", ProviderNetwork{})
+	return e.updateProvider(source, "", "", nil, "", "", "", ProviderNetwork{})
 }
 
 func (e *Service) SaveNamedProvider(source, endpoint, key string, names []string, defaultName, providerName string) error {
 	return e.ConfigureProvider(source, endpoint, key, names, defaultName, providerName, ProviderNetwork{})
 }
 func (e *Service) ConfigureProvider(source, endpoint, key string, names []string, defaultName, providerName string, net ProviderNetwork) error {
+	return e.ConfigureProtocolProvider(source, endpoint, key, names, defaultName, providerName, "", net)
+}
+func (e *Service) ConfigureProtocolProvider(source, endpoint, key string, names []string, defaultName, providerName, protocol string, net ProviderNetwork) error {
+	if err := validateProtocol(protocol); err != nil {
+		return err
+	}
 	if len(names) == 0 {
 		return errors.New("请至少选择一个模型")
 	}
@@ -70,9 +77,9 @@ func (e *Service) ConfigureProvider(source, endpoint, key string, names []string
 	if _, err := net.Client(time.Minute); err != nil {
 		return err
 	}
-	return e.updateProvider(source, endpoint, key, names, defaultName, providerName, net)
+	return e.updateProvider(source, endpoint, key, names, defaultName, providerName, protocol, net)
 }
-func (e *Service) updateProvider(source, endpoint, key string, names []string, defaultName, providerName string, net ProviderNetwork) error {
+func (e *Service) updateProvider(source, endpoint, key string, names []string, defaultName, providerName, protocol string, net ProviderNetwork) error {
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	f, err := e.readModels()
@@ -99,7 +106,7 @@ func (e *Service) updateProvider(source, endpoint, key string, names []string, d
 	endpoint = strings.TrimSpace(endpoint)
 	key = strings.TrimSpace(key)
 	if len(names) > 0 {
-		if err := httpclient.ValidateEndpoint(endpoint); err != nil {
+		if err := validateModelEndpoint(endpoint); err != nil {
 			return err
 		}
 		if key == "" && old.key != "" {
@@ -112,7 +119,10 @@ func (e *Service) updateProvider(source, endpoint, key string, names []string, d
 			return errors.New("API Key 格式无效")
 		}
 	}
-	target := providerKey{strings.TrimRight(endpoint, "/"), key}
+	if protocol == "" {
+		protocol = protocolName(old.protocol)
+	}
+	target := providerKey{strings.TrimRight(endpoint, "/"), key, protocol}
 	selected := map[string]bool{}
 	for _, name := range names {
 		name = strings.TrimSpace(name)
@@ -134,6 +144,7 @@ func (e *Service) updateProvider(source, endpoint, key string, names []string, d
 			m.Endpoint, m.APIKey = endpoint, key
 			m.ProviderName = providerName
 			m.Network = net
+			m.Protocol = protocol
 			delete(selected, m.Model)
 		} else if len(names) > 0 && m.provider() == target {
 			return errors.New("该提供商已存在，请编辑已有连接")
@@ -147,7 +158,7 @@ func (e *Service) updateProvider(source, endpoint, key string, names []string, d
 			continue
 		}
 		delete(selected, name)
-		kept = append(kept, StoredModel{Network: net, ProviderID: providerID, ProviderName: providerName, ID: identity.NewID(), Name: name, Model: name, Endpoint: endpoint, APIKey: key})
+		kept = append(kept, StoredModel{Protocol: protocol, Network: net, ProviderID: providerID, ProviderName: providerName, ID: identity.NewID(), Name: name, Model: name, Endpoint: endpoint, APIKey: key})
 	}
 	if defaultName != "" {
 		for _, m := range kept {
@@ -170,6 +181,7 @@ func (e *Service) updateProvider(source, endpoint, key string, names []string, d
 
 type providerModel struct{ ID, Name, Model string }
 type providerRecord struct {
+	Protocol           string
 	Network            ProviderNetwork
 	ID, Name, Endpoint string
 	APIKey             string          `json:"apiKey,omitempty"`
@@ -199,7 +211,7 @@ func decodeModels(b []byte) (ModelsFile, error) {
 			return ModelsFile{}, errors.New("提供商缺少 ID")
 		}
 		for _, m := range p.Models {
-			f.Models = append(f.Models, StoredModel{Network: p.Network, ID: m.ID, Name: m.Name, Model: m.Model, ProviderName: p.Name, ProviderID: p.ID, Endpoint: p.Endpoint, APIKey: p.APIKey})
+			f.Models = append(f.Models, StoredModel{Protocol: protocolName(p.Protocol), Network: p.Network, ID: m.ID, Name: m.Name, Model: m.Model, ProviderName: p.Name, ProviderID: p.ID, Endpoint: p.Endpoint, APIKey: p.APIKey})
 		}
 	}
 	return f, nil
@@ -215,7 +227,7 @@ func (e *Service) writeModels(f ModelsFile) error {
 		if !ok {
 			i = len(disk.Providers)
 			groups[k] = i
-			disk.Providers = append(disk.Providers, providerRecord{ID: identity.NewID(), Endpoint: m.Endpoint, APIKey: m.APIKey})
+			disk.Providers = append(disk.Providers, providerRecord{Protocol: k.protocol, ID: identity.NewID(), Endpoint: m.Endpoint, APIKey: m.APIKey})
 		}
 		p := &disk.Providers[i]
 		if m.ProviderID != "" {

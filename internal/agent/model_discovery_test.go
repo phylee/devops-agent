@@ -19,21 +19,21 @@ func TestModelListFetchesEndpointModels(t *testing.T) {
 		io.WriteString(w, `{"data":[{"id":"model-b"},{"id":"model-a"}]}`)
 	}))
 	defer srv.Close()
-	ids, err := e.ModelList(srv.URL+"/v1", "", "typed-key")
+	ids, err := e.ModelList(srv.URL, "", "typed-key")
 	if err != nil || len(ids) != 2 || ids[0] != "model-a" || ids[1] != "model-b" || auth != "Bearer typed-key" {
 		t.Fatalf("models %v err %v auth %q", ids, err, auth)
 	}
-	m, err := e.SaveModel(Model{Name: "saved", Endpoint: srv.URL + "/v1", Model: "model-a"}, "saved-key", false)
+	m, err := e.SaveModel(Model{Name: "saved", Endpoint: srv.URL, Model: "model-a"}, "saved-key", false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = e.ModelList(srv.URL+"/v1", m.ID, ""); err != nil {
+	if _, err = e.ModelList(srv.URL, m.ID, ""); err != nil {
 		t.Fatal(err)
 	}
 	if auth != "Bearer saved-key" {
 		t.Fatalf("saved key not reused: %q", auth)
 	}
-	if _, err = e.ModelList("http://example.com/v1", "", ""); err == nil {
+	if _, err = e.ModelList("http://example.com", "", ""); err == nil {
 		t.Fatal("remote http endpoint accepted")
 	}
 }

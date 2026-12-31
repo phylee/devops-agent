@@ -14,6 +14,13 @@ func RequestWithToken(ctx context.Context, method, endpoint, secret string, inpu
 	return RequestWithClient(ctx, &http.Client{Timeout: 25 * time.Second, CheckRedirect: NoRedirect}, method, endpoint, secret, input, output)
 }
 func RequestWithClient(ctx context.Context, client *http.Client, method, endpoint, secret string, input, output any) error {
+	headers := http.Header{}
+	if secret != "" {
+		headers.Set("Authorization", "Bearer "+secret)
+	}
+	return RequestWithHeaders(ctx, client, method, endpoint, headers, input, output)
+}
+func RequestWithHeaders(ctx context.Context, client *http.Client, method, endpoint string, headers http.Header, input, output any) error {
 	var body io.Reader
 	if input != nil {
 		b, err := json.Marshal(input)
@@ -26,9 +33,7 @@ func RequestWithClient(ctx context.Context, client *http.Client, method, endpoin
 	if err != nil {
 		return err
 	}
-	if secret != "" {
-		r.Header.Set("Authorization", "Bearer "+secret)
-	}
+	r.Header = headers.Clone()
 	r.Header.Set("Accept", "application/json")
 	r.Header.Set("Content-Type", "application/json")
 	res, err := client.Do(r)
