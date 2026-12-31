@@ -157,9 +157,17 @@ Codex 默认请求工作区写入权限，可直接修改项目。仅在 Codex �
 
 需要 macOS、Xcode Command Line Tools、Go 1.25 或以上、Bun。安装后的客户端运行时无需 Go、Bun 或 Wails CLI。
 
+客户端版本显示在「设置」页底部。仓库根目录的 [VERSION](VERSION) 保存默认值，格式为 `主版本.次版本.修订号+构建号`。发布新版本时修改这个文件，构建号使用全局递增的正整数。脚本校验格式，不查历史发布记录。
+
 ```sh
-./scripts/package-mac.sh
+make version                             # 查看当前构建参数
+make build                               # 构建本机客户端
+./build/devops-agent --version           # 查看已编译的版本，不启动界面
+./scripts/package-mac.sh                 # 按 VERSION 打包
+VERSION=1.2.3 BUILD_NUMBER=42 make package  # 仅覆盖本次打包
 ```
+
+`make dev`、`make build` 和 `make package` 都接受这两个参数。未指定的参数沿用文件中的值。应用包的 CFBundleShortVersionString 和 CFBundleVersion 分别使用版本号与构建号。
 
 仅生成应用包可传 `--app-only`。正式分发时，设置 `MAC_SIGN_IDENTITY` 和已在本机配置好的 `MAC_NOTARY_PROFILE` 后运行同一脚本。产物位于 `build/`。
 

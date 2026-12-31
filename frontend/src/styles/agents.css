@@ -3,6 +3,17 @@
   margin-bottom: 20px;
   gap: 4px;
 }
+#view:has(> .settingsVersion) {
+  display: flex;
+  flex-direction: column;
+  min-height: 100%;
+}
+.settingsVersion {
+  margin-top: auto;
+  padding-top: 24px;
+  text-align: center;
+  color: var(--muted);
+}
 .settingsTabs button {
   border-radius: 0;
   background: transparent;

@@ -1,5 +1,5 @@
 import { codingAgents } from './agents';
-import { el } from '../../components/ui';
+import { el, esc } from '../../components/ui';
 import { modelSettings } from './editor';
 import { api } from '../../api/client';
 import { button, modal, confirmAction, report, notifyUser, done } from '../../components/dialog';
@@ -22,13 +22,16 @@ function show(next: typeof section) {
   return render();
 }
 async function settings() {
+  const version = await api().ClientVersion();
   if (section === 'models') await models();
   else await codingAgents(() => show('models'));
-  el('view').querySelector('.top')?.insertAdjacentHTML('afterend',
+  const view = el('view');
+  view.querySelector('.top')?.insertAdjacentHTML('afterend',
     '<div class="actions settingsTabs">' +
     button('模型', () => show('models'), section === 'models' ? 'active' : 'quiet') +
     button('Coding Agents', () => show('agents'), section === 'agents' ? 'active' : 'quiet') +
     '</div>');
+  view.insertAdjacentHTML('beforeend', '<small class="settingsVersion">客户端版本 ' + esc(version) + '</small>');
 }
 
 export { settings, editModel };

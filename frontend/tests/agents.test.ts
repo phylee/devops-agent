@@ -8,6 +8,7 @@ test('Agent settings edit, diagnostics and defaults use the same workbench regis
     if (!nodes.has(id)) nodes.set(id, {
       value: '', innerHTML: '', open:false, style:{}, dataset:{}, classList:{add(){},remove(){},toggle(){}},
       addEventListener(){}, setAttribute(){}, querySelectorAll:()=>[], focus(){},
+      insertAdjacentHTML(where:string,html:string){expect(where).toBe('beforeend');this.innerHTML+=html;},
       querySelector:()=>({insertAdjacentHTML: (_where:string,html:string)=>{node(id).innerHTML+=html;}}),
       showModal(){this.open=true;}, close(){this.open=false;},
     });
@@ -18,6 +19,7 @@ test('Agent settings edit, diagnostics and defaults use the same workbench regis
   const agents:any[] = [{ID:'claude',Name:'Claude Code',Disabled:true}];
   const config = {Agents:agents,Default:'builtin',Revision:'1'};
   const app = {
+    ClientVersion:async()=> '1.2.3 (42)',
     Models:async()=>[], Settings:async()=>({}), ModelProviders:async()=>[],
     Project:async()=>({Path:'A'}), TaskSummaries:async()=>({Items:[] as {ID:string}[]}),
     AgentSettings:async()=>({Config:config,Paths:{}}), ACPAgents:async()=>config,
@@ -43,7 +45,10 @@ test('Agent settings edit, diagnostics and defaults use the same workbench regis
     await h.actions.get(match![1])();
   }
   await h.openPage(0,'settings');
+  const version = '<small class="settingsVersion">客户端版本 1.2.3 (42)</small>';
+  expect(node('view').innerHTML.endsWith(version)).toBe(true);
   await click('view','Coding Agents');
+  expect(node('view').innerHTML.endsWith(version)).toBe(true);
   await click('view','添加 ACP Agent');
   node('agentName').value='Demo';
   node('agentPath').value='/opt/test';

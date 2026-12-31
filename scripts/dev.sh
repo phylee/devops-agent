@@ -4,6 +4,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
+source scripts/version.sh
 export CGO_ENABLED=1
 export CGO_LDFLAGS="${CGO_LDFLAGS:+$CGO_LDFLAGS }-framework UniformTypeIdentifiers"
 
@@ -28,4 +29,4 @@ watcher=$!
 trap 'kill "$watcher" 2>/dev/null || true' EXIT
 
 echo "调试客户端启动中：修改 frontend/src 会自动刷新；修改 Go 代码请退出后重新运行本脚本。"
-go run -tags desktop,production,devtools,devassets .
+go run -ldflags "$version_ldflags" -tags desktop,production,devtools,devassets .

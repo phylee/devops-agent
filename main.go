@@ -14,6 +14,10 @@ import (
 )
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "--version" {
+		fmt.Println("DevOps Agent", (&App{}).ClientVersion())
+		return
+	}
 	os.Setenv("PATH", strings.Join([]string{os.Getenv("PATH"), "/usr/local/bin", "/opt/homebrew/bin", "/usr/bin", "/bin"}, ":"))
 	home, err := os.UserConfigDir()
 	if err != nil {

@@ -1,18 +1,19 @@
 #!/bin/bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
+source scripts/version.sh
 (cd frontend && bun run build)
 app="build/DevOps Agent.app"
 mkdir -p "$app/Contents/MacOS" build/slices
-cat > "$app/Contents/Info.plist" <<'PLIST'
+cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <key>CFBundleName</key><string>DevOps Agent</string>
 <key>CFBundleExecutable</key><string>DevOps Agent</string>
 <key>CFBundleIdentifier</key><string>local.devopsagent.desktop</string>
-<key>CFBundleShortVersionString</key><string>0.1.0</string>
-<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleShortVersionString</key><string>$VERSION</string>
+<key>CFBundleVersion</key><string>$BUILD_NUMBER</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>NSHighResolutionCapable</key><true/>
 </dict></plist>
@@ -20,7 +21,7 @@ PLIST
 for arch in arm64 amd64; do
   cpu="$arch"
   if [[ "$cpu" == amd64 ]]; then cpu=x86_64; fi
-  CGO_ENABLED=1 GOARCH="$arch" CGO_CFLAGS="-arch $cpu" CGO_LDFLAGS="-arch $cpu -framework UniformTypeIdentifiers" go build -trimpath -tags desktop,production -o "build/slices/$arch" .
+  CGO_ENABLED=1 GOARCH="$arch" CGO_CFLAGS="-arch $cpu" CGO_LDFLAGS="-arch $cpu -framework UniformTypeIdentifiers" go build -ldflags "$version_ldflags" -trimpath -tags desktop,production -o "build/slices/$arch" .
 done
 lipo -create build/slices/{arm64,amd64} -output "$app/Contents/MacOS/DevOps Agent"
 codesign --force --options runtime --sign "${MAC_SIGN_IDENTITY:--}" "$app"
