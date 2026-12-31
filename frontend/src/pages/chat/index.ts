@@ -17,8 +17,8 @@ import { buildDrafts, chatDrafts, incidentDrafts } from './drafts';
 import { StaleViewError } from '../../api/view_scope';
 
 let currentTask: any = null,
-  refreshTimer: any,
-  refreshSequence = 0;
+  refreshTimer: any;
+let refreshFlight: { view: string; result: Promise<void> } | undefined;
 
 const { messageRows, threadMessages, loadOlder, liveTail, chatEmpty } = messageView(
   () => currentTask,
@@ -318,13 +318,30 @@ async function refreshMsgs() {
     return;
   }
   pendingRefresh = false;
-  const seq = ++refreshSequence,
-    path = session.project.Path;
+  const path = session.project.Path;
   if (session.showChats) {
     await render();
     return;
   }
   if (session.newChat || !session.activeChat) return;
+  const view = viewIdentity() + '|' + session.dialogEpoch;
+  if (refreshFlight?.view === view) {
+    pendingRefresh = true;
+    return refreshFlight.result;
+  }
+  const flight = { view, result: refreshTask(path, view) };
+  refreshFlight = flight;
+  try {
+    await flight.result;
+  } finally {
+    if (refreshFlight === flight) {
+      refreshFlight = undefined;
+      // Apply the current snapshot before fetching changes that arrived in flight.
+      if (pendingRefresh) taskChanged();
+    }
+  }
+}
+async function refreshTask(path: string, view: string) {
   let t;
   try {
     t = await api().TaskView(path, session.activeChat);
@@ -332,7 +349,7 @@ async function refreshMsgs() {
     if (e instanceof StaleViewError && dialog().open) pendingRefresh = true;
     throw e;
   }
-  if (seq !== refreshSequence) return;
+  if (view !== viewIdentity() + '|' + session.dialogEpoch) return;
   const previous = currentTask;
   if (t.AgentModels && JSON.stringify(t.AgentModels) !== JSON.stringify(previous?.AgentModels))
     updateModels(t.AgentModels);
