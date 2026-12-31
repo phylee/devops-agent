@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -28,9 +29,19 @@ func TestDiagnosisLoop(t *testing.T) {
 		"队列积压",
 	}
 	calls := 0
+	var cancelAt int
+	var cancel context.CancelFunc
 	http.DefaultTransport = diagnosisTransport(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Host == "model.example":
+			if cancelAt > 0 && calls+1 == cancelAt {
+				calls++
+				cancel()
+				if r.Context().Err() == nil {
+					t.Fatal("diagnosis cancellation did not reach model request")
+				}
+				return
+			}
 			b, _ := io.ReadAll(r.Body)
 			if strings.Contains(string(b), "private-key") || strings.Contains(string(b), "metrics.example") {
 				t.Error("leaked connection")
@@ -82,6 +93,30 @@ func TestDiagnosisLoop(t *testing.T) {
 	saved, err := e.IncidentByID(partial.ID)
 	if err != nil || len(saved.Evidence) != 2 {
 		t.Fatal(saved, err)
+	}
+	// Cancel during scope extraction, follow-up planning and final analysis.
+	for _, stage := range []int{1, 2, 4} {
+		var ctx context.Context
+		ctx, cancel = context.WithCancel(context.Background())
+		calls, cancelAt = 0, stage
+		partial, err := e.diagnose(ctx, "p", req)
+		cancel()
+		if calls != stage {
+			t.Fatalf("stage %d made %d calls", stage, calls)
+		}
+		if stage == 1 {
+			if err != context.Canceled {
+				t.Fatalf("scope cancellation: %v", err)
+			}
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		saved, err := e.IncidentByID(partial.ID)
+		if err != nil || len(saved.Evidence) != stage/2 || !strings.Contains(strings.Join(saved.NextChecks, " "), "已取消") {
+			t.Fatalf("stage %d lost evidence: %+v %v", stage, saved, err)
+		}
 	}
 	req.Revision = "stale"
 	if _, err = e.QuickInvestigate("p", req); err != errPlatformChanged {
