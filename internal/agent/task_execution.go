@@ -138,7 +138,7 @@ func (e *Engine) runTurn(ctx context.Context, t *Task) (string, []string, []Step
 
 	budget := t.Config.MaxSteps
 	if budget <= 0 {
-		budget = 24
+		budget = llm.DefaultSettings().MaxSteps
 	}
 	changed := map[string]bool{}
 	invalid := 0

@@ -37,7 +37,7 @@ func (e *Service) ModelsPath() string { return filepath.Join(e.Dir, "config", "m
 func (e *Service) legacyModelPath() string { return filepath.Join(e.Dir, "config", "model.json") }
 
 func DefaultSettings() Settings {
-	return Settings{Endpoint: "http://localhost:11434/v1", MaxSteps: 24, Minutes: 30, RetentionDays: 30}
+	return Settings{Endpoint: "http://localhost:11434/v1", MaxSteps: 50, Minutes: 30, RetentionDays: 30}
 }
 
 func modelView(m StoredModel) Model {

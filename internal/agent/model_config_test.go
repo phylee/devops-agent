@@ -107,7 +107,7 @@ func TestModelConfigLifecycle(t *testing.T) {
 func TestModelConfigDefaults(t *testing.T) {
 	e := engine(t)
 	s, err := e.Settings()
-	if err != nil || s.Endpoint != "http://localhost:11434/v1" || s.Model != "" || s.HasAPIKey || s.MaxSteps != 24 {
+	if err != nil || s.Endpoint != "http://localhost:11434/v1" || s.Model != "" || s.HasAPIKey || s.MaxSteps != 50 {
 		t.Fatal("unexpected defaults", s, err)
 	}
 	models, err := e.Models()
@@ -138,11 +138,11 @@ func TestBudgetSetting(t *testing.T) {
 	if err != nil || s.MaxSteps != 48 {
 		t.Fatalf("budget lost after model save: %+v %v", s, err)
 	}
-	if err := e.SaveBudget(24); err != nil {
+	if err := e.SaveBudget(50); err != nil {
 		t.Fatal(err)
 	}
 	s, _ = e.Settings()
-	if s.MaxSteps != 24 {
+	if s.MaxSteps != 50 {
 		t.Fatalf("budget reset failed: %+v", s)
 	}
 }

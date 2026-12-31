@@ -1,5 +1,7 @@
 import { el, esc, val, field, header, empty } from '../../components/ui';
 
+const defaultMaxSteps = 50;
+
 type SettingsUI = {
   api: () => any;
   button: (label: string, fn: () => unknown, cls?: string) => string;
@@ -55,7 +57,7 @@ export function modelSettings({
         .join('') || empty('尚未添加提供商', '配置一个兼容 OpenAI 的接口即可添加模型。');
     const budget =
       '<article class="card"><h2>执行预算</h2><p>每个用户回合最多允许的工具调用次数。达到上限后可以回复“继续”，再获得一轮预算。</p><label for="maxSteps">每轮工具调用上限</label><div class="fieldRow"><input id="maxSteps" type="number" min="4" max="200" step="1" value="' +
-      (s.MaxSteps || 24) +
+      (s.MaxSteps || defaultMaxSteps) +
       '">' +
       button(
         '保存',
@@ -72,10 +74,10 @@ export function modelSettings({
         'primary'
       ) +
       button('恢复默认', async () => {
-        await api().SaveBudget(24);
+        await api().SaveBudget(defaultMaxSteps);
         await render();
       }) +
-      '</div><small>默认 24，可设 4–200。数值越大，单轮能连续执行的工具越多，也越耗模型额度。</small></article>';
+      '</div><small>默认 ' + defaultMaxSteps + '，可设 4–200。数值越大，单轮能连续执行的工具越多，也越耗模型额度。</small></article>';
     el('view').innerHTML =
       header(
         '设置',
