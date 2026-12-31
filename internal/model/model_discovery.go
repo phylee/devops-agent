@@ -51,6 +51,9 @@ func (e *Service) FetchProtocolModels(endpoint, modelID, apiKey, protocol string
 			break
 		}
 	}
+	if strings.TrimSpace(token) == "" {
+		return nil, errors.New("请输入 API Key")
+	}
 	client, err := network.Client(25 * time.Second)
 	if err != nil {
 		return nil, err

@@ -107,7 +107,7 @@ func TestModelConfigLifecycle(t *testing.T) {
 func TestModelConfigDefaults(t *testing.T) {
 	e := engine(t)
 	s, err := e.Settings()
-	if err != nil || s.Endpoint != "http://localhost:11434" || s.Model != "" || s.HasAPIKey || s.MaxSteps != 50 {
+	if err != nil || s.Endpoint != "" || s.Model != "" || s.HasAPIKey || s.MaxSteps != 50 {
 		t.Fatal("unexpected defaults", s, err)
 	}
 	models, err := e.Models()

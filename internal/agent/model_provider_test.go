@@ -62,7 +62,7 @@ func TestProviderGroupingAndEdit(t *testing.T) {
 func TestProviderDefaultSelection(t *testing.T) {
 	e := engine(t)
 	for _, endpoint := range []string{"https://one.example", "https://two.example"} {
-		if err := e.SaveProvider("", endpoint, "", []string{"a", "b"}, "b"); err != nil {
+		if err := e.SaveProvider("", endpoint, "fixture", []string{"a", "b"}, "b"); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -142,6 +142,19 @@ func TestProviderNetworkOptions(t *testing.T) {
 	for _, bad := range []ProviderNetwork{{Proxy: "http://user:pass@localhost:8080"}, {TimeoutSeconds: -1}} {
 		if _, err := bad.Client(time.Minute); err == nil {
 			t.Fatal("invalid network options accepted")
+		}
+	}
+}
+
+func TestProviderRequiresAPIKey(t *testing.T) {
+	e := engine(t)
+	const endpoint = "https://example.org"
+	for _, key := range []string{"", "  "} {
+		if err := e.SaveProvider("", endpoint, key, []string{"a"}, ""); err == nil || err.Error() != "请输入 API Key" {
+			t.Fatalf("unexpected save result: %v", err)
+		}
+		if _, err := e.ModelList(endpoint, "", key); err == nil || err.Error() != "请输入 API Key" {
+			t.Fatalf("unexpected list result: %v", err)
 		}
 	}
 }

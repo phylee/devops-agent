@@ -115,6 +115,9 @@ func (e *Service) updateProvider(source, endpoint, key string, names []string, d
 			}
 			key = old.key
 		}
+		if strings.TrimSpace(key) == "" {
+			return errors.New("请输入 API Key")
+		}
 		if strings.ContainsAny(key, "\r\n") || len(key) > 16384 {
 			return errors.New("API Key 格式无效")
 		}
