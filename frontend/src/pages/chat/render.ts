@@ -1,3 +1,4 @@
+import { Marked, Renderer, type Tokens } from 'marked';
 import { esc } from '../../components/ui';
 function firstLine(text: string, n = 80) {
   const line = String(text || '')
@@ -37,95 +38,44 @@ function statusClass(s: string) {
   if (s === '已取消') return 'muted';
   return 'ok';
 }
-function inlineMd(s: string): string {
-  const codes: string[] = [];
-  s = s.replace(/`([^`\n]+)`/g, (_all: any, code: any) => {
-    codes.push('<code>' + code + '</code>');
-    return '\u0001C' + (codes.length - 1) + '\u0001';
-  });
-  s = s
-    .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
-    .replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noreferrer">$1</a>');
-  return s.replace(/\u0001C(\d+)\u0001/g, (_all: any, i: any) => codes[Number(i)]);
-}
-function md(src: string): string {
-  const blocks: string[] = [];
-  let text = String(src || '').replace(/```([^\n`]*)\n([\s\S]*?)```/g, (_all: any, lang: any, code: any) => {
-    const label = String(lang || '').trim();
-    blocks.push(
-      '<pre class="codeBlock">' +
-        (label ? '<span class="codeLang">' + esc(label) + '</span>' : '') +
-        '<code>' +
-        esc(String(code).replace(/\n$/, '')) +
-        '</code></pre>'
-    );
-    return '\u0000B' + (blocks.length - 1) + '\u0000';
-  });
-  text = esc(text);
-  const lines = text.split('\n'),
-    out: string[] = [];
-  let list: 'ul' | 'ol' | '' = '';
-  const close = () => {
-    if (list) {
-      out.push('</' + list + '>');
-      list = '';
-    }
-  };
-  for (const line of lines) {
-    const bm = line.match(/^\u0000B(\d+)\u0000$/);
-    if (bm) {
-      close();
-      out.push(blocks[Number(bm[1])]);
-      continue;
-    }
-    const t = line.trim();
-    if (!t) {
-      close();
-      continue;
-    }
-    if (/^###\s+/.test(t)) {
-      close();
-      out.push('<h3>' + inlineMd(t.replace(/^###\s+/, '')) + '</h3>');
-      continue;
-    }
-    if (/^##\s+/.test(t)) {
-      close();
-      out.push('<h2>' + inlineMd(t.replace(/^##\s+/, '')) + '</h2>');
-      continue;
-    }
-    if (/^#\s+/.test(t)) {
-      close();
-      out.push('<h1>' + inlineMd(t.replace(/^#\s+/, '')) + '</h1>');
-      continue;
-    }
-    if (/^[-*]\s+/.test(t)) {
-      if (list !== 'ul') {
-        close();
-        out.push('<ul>');
-        list = 'ul';
-      }
-      out.push('<li>' + inlineMd(t.replace(/^[-*]\s+/, '')) + '</li>');
-      continue;
-    }
-    if (/^\d+\.\s+/.test(t)) {
-      if (list !== 'ol') {
-        close();
-        out.push('<ol>');
-        list = 'ol';
-      }
-      out.push('<li>' + inlineMd(t.replace(/^\d+\.\s+/, '')) + '</li>');
-      continue;
-    }
-    if (/^&gt;\s?/.test(t)) {
-      close();
-      out.push('<blockquote>' + inlineMd(t.replace(/^&gt;\s?/, '')) + '</blockquote>');
-      continue;
-    }
-    close();
-    out.push('<p>' + inlineMd(t) + '</p>');
+// Replies are untrusted in the desktop WebView. Never pass through HTML or load remote images.
+class ChatRenderer extends Renderer {
+  html(token: Tokens.HTML | Tokens.Tag) {
+    return esc(token.text);
   }
-  close();
-  return out.join('');
+  text(token: Tokens.Text | Tokens.Escape): string {
+    if ('tokens' in token && token.tokens) return this.parser.parseInline(token.tokens);
+    return esc(token.text);
+  }
+  image(token: Tokens.Image) {
+    return esc(token.text || token.href);
+  }
+  link({ href, tokens }: Tokens.Link) {
+    const label = this.parser.parseInline(tokens);
+    if (/^https?:\/\//i.test(href))
+      return '<a href="' + esc(href) + '" target="_blank" rel="noopener noreferrer">' + label + '</a>';
+    // Codex often links to workspace files. Keep the path selectable without opening arbitrary URLs.
+    if (/^(?:\/|\.{1,2}\/|[a-z]:[\\/])/i.test(href))
+      return '<span class="fileRef" title="' + esc(href) + '">' + label + '</span>';
+    return label;
+  }
+  code({ text, lang }: Tokens.Code) {
+    const language = lang?.split(/\s+/)[0] || 'code';
+    return '<pre class="codeBlock"><span class="codeLang">' + esc(language) +
+      '</span><code>' + esc(text) + '</code></pre>';
+  }
+  table(token: Tokens.Table) {
+    return '<div class="tableScroll">' + super.table(token) + '</div>';
+  }
+}
+
+const markdown = new Marked().setOptions({ renderer: new ChatRenderer(), gfm: true, breaks: true });
+function md(src: string): string {
+  try {
+    return markdown.parse(src || '', { async: false });
+  } catch {
+    return '<p>' + esc(src) + '</p>';
+  }
 }
 function stepName(k: string) {
   const m: any = {
