@@ -187,13 +187,38 @@ test('actual page loaders, send and deployment preview discard old project work'
   expect(node('sendBtn').disabled).toBe(true);
   expect(node('view').innerHTML).toContain('<b>Codex</b>');
   expect(node('view').innerHTML).toContain('<h2>运行结果</h2>');
+  // Keep the first read pending through another 120 ms refresh interval.
+  const slowRead = deferred<void>();
+  const nextRead = deferred<void>();
+  const taskView = (api as any).TaskView;
+  (api as any).TaskView = async () => {
+    const snapshot = await taskView();
+    const first = reads === 2;
+    await (first ? slowRead : nextRead).promise;
+    return { ...snapshot, LiveText: first ? 'partial' : 'latest' };
+  };
+  onTask('task1');
+  await new Promise((r) => setTimeout(r, 160));
+  onTask('task1');
+  onTask('task1');
+  await new Promise((r) => setTimeout(r, 160));
+  expect(reads).toBe(2);
+  slowRead.resolve();
+  await tick();
+  expect(node('liveTail').innerHTML).toContain('partial');
+  await new Promise((r) => setTimeout(r, 160));
+  expect(reads).toBe(3);
+  nextRead.resolve();
+  await tick();
+  expect(node('liveTail').innerHTML).toContain('latest');
+  (api as any).TaskView = taskView;
   node('dialog').open = true;
   running = false;
   onTask('task1');
   node('dialog').open = false;
   closed();
   await new Promise((r) => setTimeout(r, 180));
-  expect(reads).toBe(2);
+  expect(reads).toBe(4);
   expect(node('sendBtn').disabled).toBe(false);
   expect(replies).toHaveLength(1);
   expect(replies[0]).toContain('<h2>运行结果</h2>');
@@ -201,5 +226,5 @@ test('actual page loaders, send and deployment preview discard old project work'
   expect(node('liveTail').innerHTML).toBe('');
   onTask('unrelated');
   await new Promise((r) => setTimeout(r, 160));
-  expect(reads).toBe(2);
+  expect(reads).toBe(4);
 });
