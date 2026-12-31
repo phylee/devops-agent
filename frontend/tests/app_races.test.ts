@@ -165,18 +165,28 @@ test('actual page loaders, send and deployment preview discard old project work'
   let running = true,
     reads = 0;
   (api as any).TaskSummaries = async () => ({ Items: [{ ID: 'task1' }] });
+  const replies: string[] = [];
+  node('liveTail').insertAdjacentHTML = (position: string, html: string) => {
+    expect(position).toBe('beforebegin');
+    replies.push(html);
+  };
   (api as any).TaskView = async () => {
     reads++;
     return {
       ID: 'task1',
       Project: 'B',
       Config: { ModelID: 'm1' },
-      Status: running ? '运行中' : '完成',
-      Messages: [],
+      AgentID: 'codex',
+      Status: running ? '运行中' : '就绪',
+      LiveText: running ? '## 运行结果' : '',
+      LiveSteps: running ? [{ Kind: '命令', Target: 'go test' }] : [],
+      Messages: running ? [] : [{ Role: 'assistant', Text: '## 运行结果', StepsCount: 1 }],
     };
   };
   await h.openPage(1, 'tasks');
   expect(node('sendBtn').disabled).toBe(true);
+  expect(node('view').innerHTML).toContain('<b>Codex</b>');
+  expect(node('view').innerHTML).toContain('<h2>运行结果</h2>');
   node('dialog').open = true;
   running = false;
   onTask('task1');
@@ -185,6 +195,10 @@ test('actual page loaders, send and deployment preview discard old project work'
   await new Promise((r) => setTimeout(r, 180));
   expect(reads).toBe(2);
   expect(node('sendBtn').disabled).toBe(false);
+  expect(replies).toHaveLength(1);
+  expect(replies[0]).toContain('<h2>运行结果</h2>');
+  expect(replies[0]).toContain('复制回复');
+  expect(node('liveTail').innerHTML).toBe('');
   onTask('unrelated');
   await new Promise((r) => setTimeout(r, 160));
   expect(reads).toBe(2);

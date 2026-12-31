@@ -84,6 +84,11 @@ export function messageView(getTask: () => any, refreshMsgs: () => Promise<void>
         '</div>'
     );
   }
+  function agentHeader(task: any) {
+    return '<div class="msgRow agent"><span class="avatar" aria-hidden="true">' +
+      icon('terminal') + '</span><div class="agentBody"><div class="msgHead"><b>' +
+      agentName(task.AgentID) + '</b>';
+  }
   function messageHtml(m: any, latest = false, task: any = null, index = 0) {
     const agent = m.Role !== 'user';
     const files =
@@ -96,21 +101,23 @@ export function messageView(getTask: () => any, refreshMsgs: () => Promise<void>
         : '';
     if (agent)
       return (
-        '<div class="msgRow agent"><span class="avatar" aria-hidden="true">' +
-        icon('terminal') +
-        '</span><div class="agentBody"><div class="msgHead"><b>Agent</b>' +
+        agentHeader(task) +
         (m.Stats ? '<small>' + m.Stats.Requests + ' 次请求 · ' + m.Stats.Calls + ' 次工具 · ' + (m.Stats.Millis/1000).toFixed(1) + 's' + (m.Stats.Input || m.Stats.Output ? ' · Token 输入 ' + m.Stats.Input + ' / 输出 ' + m.Stats.Output : '') + '</small>' : '') +
         (m.Regenerated ? '<small>重新生成</small>' : '') +
         '<small>' +
         esc(clock(m.At)) +
         '</small></div>' +
         (m.StepsCount
-          ? button('查看执行过程 · ' + m.StepsCount + ' 步', () => showMessageSteps(task.Project, task.ID, index))
+          ? button('查看执行过程 · ' + m.StepsCount + ' 步', () => showMessageSteps(task.Project, task.ID, index), 'stepButton')
           : stepsHtml(m.Steps, latest)) +
         '<div class="md">' +
         md(m.Text) +
         '</div>' +
         files +
+        (m.Text ? button('复制回复', async () => {
+          await navigator.clipboard.writeText(m.Text);
+          notifyUser('回复已复制', 'success');
+        }, 'copyReply') : '') +
         '</div></div>'
       );
     return (
@@ -131,19 +138,6 @@ export function messageView(getTask: () => any, refreshMsgs: () => Promise<void>
       icon('folder') +
       esc(session.project.Path) +
       '</p></div>'
-    );
-  }
-  function liveStepsHtml(steps: any[], running: boolean) {
-    const label = running ? '正在执行' : '执行已停止';
-    return (
-      '<div class="msgRow agent"><span class="avatar" aria-hidden="true">' +
-      icon('terminal') +
-      '</span><div class="agentBody liveSteps"><div class="msgHead"><b>Agent</b><small>' +
-      label +
-      '</small></div>' +
-      stepsHtml(steps, true, true, true) +
-      (running ? '<div class="liveHint"><span class="dots"><i></i><i></i><i></i></span>正在处理…</div>' : '') +
-      '</div></div>'
     );
   }
   function messageRows(t: any) {
@@ -185,8 +179,17 @@ export function messageView(getTask: () => any, refreshMsgs: () => Promise<void>
     const live = t.LiveSteps || [];
     const plan = [...live].reverse().find(s => s.Kind==='plan' && s.Output);
     if (plan) parts.push('<pre class="agentNote">'+esc(plan.Output)+'</pre>');
-    if (live.length) parts.push(liveStepsHtml(live, t.Status === '运行中'));
-    if (t.LiveText) parts.push('<div class="msgRow agent"><div class="md">' + md(t.LiveText) + '</div></div>');
+    const running = t.Status === '运行中';
+    if (live.length || t.LiveText || (running && !t.Approval)) {
+      const label = t.Approval ? '等待审批' : !running ? '执行已停止' : t.LiveText ? '正在回复' : '正在执行';
+      parts.push(
+        agentHeader(t) + '<small role="status">' + label + '</small>' +
+        (running && !t.Approval ? '<span class="dots"><i></i><i></i><i></i></span>' : '') +
+        '</div>' + stepsHtml(live, false) +
+        (t.LiveText ? '<div class="md">' + md(t.LiveText) + '</div>' : '') +
+        '</div></div>'
+      );
+    }
     if (t.Approval) {
       const decide = async (allow:boolean) => {
         await api().DecideApproval(t.Project,t.ID,t.Approval.ID,allow);
@@ -196,12 +199,6 @@ export function messageView(getTask: () => any, refreshMsgs: () => Promise<void>
         '</b><pre>' + esc(t.Approval.Detail) + '</pre><div class="actions">' +
         button('拒绝', () => decide(false)) + button('允许本次', () => decide(true),'primary') + '</div></section>');
     }
-    if (t.Status === '运行中' && !live.length && !t.LiveText && !t.Approval)
-      parts.push(
-        '<div class="msgRow agent"><span class="avatar" aria-hidden="true">' +
-          icon('terminal') +
-          '</span><div class="typingLine"><span class="dots"><i></i><i></i><i></i></span><small>正在处理…</small></div></div>'
-      );
     return parts.join('');
   }
   async function showMessageSteps(path: string, id: string, index: number) {

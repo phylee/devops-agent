@@ -304,8 +304,12 @@ function taskChanged(id?: string) {
   if (session.page !== 'tasks' || (!session.showChats && id && id !== session.activeChat)) return;
   pendingRefresh = true;
   if (dialog().open) return;
-  clearTimeout(refreshTimer);
-  refreshTimer = setTimeout(() => refreshMsgs().catch(report), 120);
+  // A steady stream of events must not postpone the refresh indefinitely.
+  if (refreshTimer) return;
+  refreshTimer = setTimeout(() => {
+    refreshTimer = undefined;
+    if (pendingRefresh) refreshMsgs().catch(report);
+  }, 120);
 }
 async function refreshMsgs() {
   if (session.page !== 'tasks' || !session.project) return;
