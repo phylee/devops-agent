@@ -15,6 +15,7 @@ type SourceChoice struct {
 	Connection, UID, Index, Service, Environment, Tenant, Timestamp, Message string
 }
 type QuickRequest struct {
+	Auto               bool
 	Revision, Question string
 	Scope              InvestigationScope
 	Sources            []SourceChoice
@@ -75,7 +76,7 @@ func (s ObservationSource) Checks(c *Connection, env Environment) ([]Check, erro
 		result = append(result, Check{Title: "P95 响应时间", Kind: "metric", Unit: "s", Query: fmt.Sprintf("histogram_quantile(0.95,sum by (le) (rate(%s{%s}[%dm])))", m, selector, env.WindowMinutes)})
 	}
 	if len(result) == 0 {
-		return nil, errors.New("没有匹配的常用指标，请使用排查规则指定指标")
+		return nil, errors.New("没有匹配的常用指标，请尝试自动诊断")
 	}
 	return result, nil
 }

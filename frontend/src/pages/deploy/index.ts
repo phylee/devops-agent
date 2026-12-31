@@ -17,7 +17,7 @@ import { session, viewIdentity } from '../../state/view';
 import { historyRow, historyTable } from '../../components/history';
 import { deploymentTargets } from '../../utils/delivery';
 import { render, inspectBuild } from '../../state/navigation';
-import { smartInvestigation, showIncident } from '../observe/index';
+import { smartInvestigation } from '../observe/index';
 import { observabilitySettings } from '../observe/connections';
 
 function deployEnvForm(existing: any, revision: string) {
@@ -237,12 +237,8 @@ function releaseActions(r: any) {
     actions +=
       button('运行排查', async () => {
         const o = await api().Observability(session.project.Path);
-        if (!o.Environments?.some((e: any) => e.Name === env && e.Checks?.length)) {
-          if (o.Connections?.length) return smartInvestigation(o, r);
-          modal('运行排查', pre(env + ' 尚未配置观测连接。') + button('观测配置', () => observabilitySettings(o)));
-          return;
-        }
-        showIncident(await api().Investigate(session.project.Path, env), r);
+        if (o.Connections?.length) return smartInvestigation(o, r);
+        modal('运行排查', pre(env + ' 尚未配置数据源。') + button('数据源管理', () => observabilitySettings(o)));
       }) + button('预览回退', () => releasePreview(env, '', '回退'));
   }
   return '<div class="actions">' + actions + '</div>';

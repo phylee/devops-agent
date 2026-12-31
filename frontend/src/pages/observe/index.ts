@@ -4,8 +4,7 @@ import { api, dialog } from '../../api/client';
 import { button, modal } from '../../components/dialog';
 import { render } from '../../state/navigation';
 import { observabilitySettings } from './connections';
-import { observationRules } from './rules';
-import { el, header, picker, val, esc, empty, hydratePickers, pre } from '../../components/ui';
+import { el, header, esc, empty, pre } from '../../components/ui';
 import { historyRow, stateText, historyTable } from '../../components/history';
 import { startTask } from '../chat/drafts';
 
@@ -34,38 +33,13 @@ async function opsPage() {
   const projectPath = session.project?.Path;
   const history = await api().Incidents(projectPath);
   const o = await api().Observability(projectPath);
-  const envs = (o.Environments || []).filter((e: any) => (e.Checks || []).length > 0);
+  const count = o.Connections?.length || 0;
   const tools =
-    button('观测配置', () => observabilitySettings(o)) +
-    button('排查规则', () => observationRules(o)) +
-    (o.Connections?.length ? button('智能排查', () => smartInvestigation(o), 'primary') : '');
+    button('数据源管理', () => observabilitySettings(o)) +
+    (count ? button('智能排查', () => smartInvestigation(o), 'primary') : '');
   el('view').innerHTML =
-    header('运维', tools, '只读排查 Grafana、Elasticsearch、Prometheus 和 Loki 中的运行数据。') +
-    (envs.length
-      ? '<div class="card"><h2>环境运行排查</h2><label for="opEnv_btn">目标环境</label>' +
-        picker(
-          'opEnv',
-          envs.map((e: any) => [e.Name, e.Name + ' · ' + e.Service + ' · ' + (e.Checks || []).length + ' 项检查'])
-        ) +
-        '<div class="actions">' +
-        button(
-          '开始排查',
-          async () => {
-            const v = await api().Investigate(projectPath, val('opEnv'));
-            await render();
-            showIncident(v);
-          },
-          'primary'
-        ) +
-        '</div><small>' +
-        envs.map((e: any) => esc(e.Name) + (e.Deploy ? '（含发布目标）' : '（仅观测）')).join('　') +
-        '</small></div>'
-      : empty(
-          '暂无固定排查规则',
-          o.Connections?.length
-            ? '已保存 ' + o.Connections.length + ' 个连接。可直接智能排查，或配置固定规则。'
-            : '先添加观测连接，即可使用智能排查。'
-        ));
+    header('运维', tools, count ? '已配置 ' + count + ' 个数据源，可按问题只读检索指标和日志。' : '') +
+    (count ? '' : empty('还没有数据源', '在数据源管理中添加 Grafana、Prometheus、Loki 或 Elasticsearch。'));
   const rows = history
     .map((v: any) =>
       historyRow(
@@ -85,7 +59,6 @@ async function opsPage() {
       historyTable('环境 / 结论', rows, '暂无排查记录') +
       '</div>'
   );
-  hydratePickers(el('view'));
 }
 function showIncident(v: any, release?: any) {
   const label: any = { healthy: '健康', degraded: '异常', unknown: '证据不足', recovered: '已恢复' };

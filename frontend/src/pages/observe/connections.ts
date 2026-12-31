@@ -1,10 +1,16 @@
 import { session } from '../../state/view';
 import { headerEditor, initialHeaders } from '../../components/http_headers';
 import { val, el, esc, field } from '../../components/ui';
-import { obsKinds, obsInput } from './rules';
 import { api } from '../../api/client';
 import { done, probeButton, button, modal, probeResult, pruneActions } from '../../components/dialog';
 import { discoverySummary } from './investigation';
+
+const obsKinds: any = {
+  grafana: 'Grafana',
+  elasticsearch: 'Elasticsearch',
+  prometheus: 'Prometheus',
+  loki: 'Loki',
+};
 
 function observabilitySettings(o: any) {
   const path = session.project.Path;
@@ -61,7 +67,7 @@ function observabilitySettings(o: any) {
   function remove(i: number) {
     const original = entries[i].original;
     if (original && o.Environments?.some((e: any) => e.Checks?.some((c: any) => c.Connection === original)))
-      throw '该连接仍在使用，请先在排查规则中更换或移除引用。';
+      throw '已有环境检查依赖此数据源，请先在项目平台配置中解除引用。';
     sync();
     entries.splice(i, 1);
     draw();
@@ -85,7 +91,7 @@ function observabilitySettings(o: any) {
       Connections: connections,
       Environments: environments,
     });
-    await done('观测配置已保存');
+    await done('数据源已保存');
   }
   function card({ conn }: any, i: number) {
     const prefix = 'oc' + i + '_';
@@ -101,10 +107,11 @@ function observabilitySettings(o: any) {
       test +
       button('删除', () => remove(i)) +
       '</div></div>' +
-      '<div class="obsGrid">' +
-      obsInput('连接 ID', prefix + 'ID', conn.ID) +
-      obsInput('名称', prefix + 'Name', conn.Name) +
-      '</div>' +
+      '<div class="obsGrid"><div>' +
+      field('连接 ID', prefix + 'ID', conn.ID) +
+      '</div><div>' +
+      field('名称', prefix + 'Name', conn.Name) +
+      '</div></div>' +
       field('URL 地址', prefix + 'URL', conn.URL, 'url') +
       '<div id="' +
       prefix +
@@ -113,7 +120,7 @@ function observabilitySettings(o: any) {
   }
   function draw() {
     modal(
-      '观测配置',
+      '数据源管理',
       '<div class="actions">' +
         Object.keys(obsKinds)
           .map((k) => button('＋ ' + obsKinds[k], () => add(k)))
@@ -122,7 +129,7 @@ function observabilitySettings(o: any) {
         (entries.map(card).join('') || '<p>选择上方平台添加连接。</p>') +
         probeResult +
         '<div class="actions">' +
-        button('保存观测配置', save, 'primary') +
+        button('保存数据源', save, 'primary') +
         '</div>'
     );
     entries.forEach((item: any, i: number) => item.headers.mount('oc' + i + '_Headers'));

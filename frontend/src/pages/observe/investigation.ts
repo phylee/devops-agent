@@ -100,15 +100,16 @@ export function openInvestigation({ api, button, modal, path, config, environmen
   const env =
     config.Environments?.find((e) => e.Name === environment) ||
     (!environment && config.Environments?.length === 1 ? config.Environments[0] : undefined);
-  const suggest = async () => {
-    const question = val('obsQuestion'),
-      before = ['obsService', 'obsEnv', 'obsMinutes'].map(val);
-    const scope = await api().SuggestScope(question);
-    if (question !== val('obsQuestion')) return;
-    const fields = ['obsService', 'obsEnv', 'obsMinutes'];
-    [scope.Service, scope.Environment, scope.Minutes].forEach((v, i) => {
-      if (v && val(fields[i]) === before[i]) el<HTMLInputElement>(fields[i]).value = String(v);
+  const diagnose = async () => {
+    const Question = val('obsQuestion').trim();
+    if (!Question) throw '请描述要排查的问题';
+    const incident = await api().QuickInvestigate(path, {
+      Auto: true,
+      Revision: config.Revision,
+      Question,
+      Scope: { Environment: environment || '', Service: environment ? env?.Service || '' : '' },
     });
+    await show(incident);
   };
   const discover = async () => {
     const box = el('obsSources');
@@ -178,10 +179,12 @@ export function openInvestigation({ api, button, modal, path, config, environmen
   };
   modal(
     '智能排查',
-    area('问题（可选）', 'obsQuestion', '', 2) +
+    area('描述问题', 'obsQuestion', '', 3) +
+      (environment ? '<p>发布环境 · ' + esc(environment) + ' ' + esc(env?.Service || '') + '</p>' : '') +
+      '<small>自动诊断会只读查询已配置的数据源，并将问题、数据源名称、指标名、采样结果、日志节选和发布摘要发送给默认模型。脱敏可能不完整。</small>' +
       '<div class="actions">' +
-      button('从问题提取范围', suggest) +
-      '<small>仅将问题发送给默认模型，也可以手动填写。</small></div>' +
+      button('开始诊断', diagnose, 'primary') +
+      '</div><details><summary>手动排查（不调用模型）</summary>' +
       '<div class="obsGrid"><div>' +
       field('服务名', 'obsService', env?.Service) +
       '</div><div>' +
@@ -194,8 +197,8 @@ export function openInvestigation({ api, button, modal, path, config, environmen
       button('发现数据源', discover) +
       '</div><div id="obsSources"></div>' +
       '<div class="actions">' +
-      button('执行只读排查', run, 'primary') +
-      '</div>'
+      button('执行只读排查', run) +
+      '</div></details>'
   );
   el<HTMLTextAreaElement>('obsQuestion').placeholder =
     '例如，生产环境 order-service 最近 30 分钟为什么出现 500 错误？';

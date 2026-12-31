@@ -25,7 +25,7 @@ func (e *Engine) investigate(parent context.Context, project, name string) (Inci
 	}
 	checks := effectiveChecks(p, env)
 	if len(checks) == 0 {
-		return Incident{}, errors.New("该环境未配置检查项，请先在排查规则中添加")
+		return Incident{}, errors.New("该环境未配置检查项，请使用智能排查")
 	}
 	conns := map[string]Connection{}
 	for _, c := range effectiveConnections(p) {
@@ -41,6 +41,11 @@ func (e *Engine) investigate(parent context.Context, project, name string) (Inci
 
 func (e *Engine) collectIncident(ctx context.Context, project string, env Environment, checks []Check, conns map[string]Connection, quick bool, question string) (Incident, error) {
 	at := time.Now().UTC()
+	evs, bases := e.collectBatch(ctx, project, env, checks, conns, quick, at)
+	return e.finishIncident(ctx, project, env, checks, conns, quick, question, at, evs, bases, nil)
+}
+
+func (e *Engine) collectBatch(ctx context.Context, project string, env Environment, checks []Check, conns map[string]Connection, quick bool, at time.Time) ([]Evidence, map[string]Evidence) {
 	window := time.Duration(env.WindowMinutes) * time.Minute
 
 	type outcome struct {
@@ -108,6 +113,10 @@ func (e *Engine) collectIncident(ctx context.Context, project string, env Enviro
 			bases[checks[i].ID] = *out[i].base
 		}
 	}
+	return evs, bases
+}
+
+func (e *Engine) finishIncident(ctx context.Context, project string, env Environment, checks []Check, conns map[string]Connection, quick bool, question string, at time.Time, evs []Evidence, bases map[string]Evidence, notes []string) (Incident, error) {
 	findings, degraded, missing, recovered := observe.BuildFindings(env, checks, evs, bases)
 	verdict := "healthy"
 	switch {
@@ -126,6 +135,7 @@ func (e *Engine) collectIncident(ctx context.Context, project string, env Enviro
 	}
 	if quick {
 		incident.Question = question
+		incident.NextChecks = append(notes, incident.NextChecks...)
 		// Exploratory queries cannot establish a clean bill of health.
 		if !degraded {
 			incident.Verdict = "unknown"
@@ -141,7 +151,7 @@ func (e *Engine) collectIncident(ctx context.Context, project string, env Enviro
 				n++
 			}
 		}
-		incident.Summary = fmt.Sprintf("%s · %s，%d/%d 项取得样本，未配置完整健康判定规则", env.Name, env.Service, n, len(evs))
+		incident.Summary = fmt.Sprintf("%s · %s，%d/%d 项取得样本，仅供诊断参考", env.Name, env.Service, n, len(evs))
 	}
 	incident.Timeline = e.changeEvents(ctx, project, env, conns, at.Add(-6*time.Hour), at)
 	incident.RelatedReleases = relatedReleases(e, project, env, evs)
